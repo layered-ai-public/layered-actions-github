@@ -247,7 +247,11 @@ jobs:
           fi
           sudo apt-get update && sudo apt-get install --no-install-recommends -y $packages
 
+      # Only where there's Ruby: an app that isn't one, or a repository with
+      # nothing in it yet, has no version for setup-ruby to read, which fails
+      # it, and the run with it.
       - uses: ruby/setup-ruby@v1
+        if: hashFiles('.ruby-version', '.tool-versions', 'mise.toml') != ''
         with:
           bundler-cache: true
 
@@ -256,6 +260,7 @@ jobs:
       # agent's changes go through review and CI, which keep it frozen. The
       # gems stay where bundler-cache installed them.
       - name: Let the agent add gems
+        if: hashFiles('Gemfile') != '' && hashFiles('.ruby-version', '.tool-versions', 'mise.toml') != ''
         run: |
           bundle config unset --local deployment
           bundle config set --local frozen false
