@@ -8,7 +8,6 @@ Most are [reusable workflows](https://docs.github.com/en/actions/sharing-automat
 
 | Workflow or action | Runs |
 | --- | --- |
-| `ci.yml` | Brakeman, bundler-audit, importmap audit, RuboCop, tests and system tests |
 | `setup.yml` | The one-time setup task that renames a new app, on a branch with a pull request |
 | `deploy` | `bin/kamal setup` in a GitHub Environment |
 | `remove` | Takes an environment off its server |
