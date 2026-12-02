@@ -1,27 +1,29 @@
 name: opencode
 
-# Runs opencode when someone opens an issue that mentions /opencode, or
-# mentions it on a pull request: in its description, a comment or a review
+# Runs opencode when someone opens an issue that mentions /layered-opencode,
+# or mentions it on a pull request: in its description, a comment or a review
 # comment.
 #
 # On an issue, opencode makes the change, and this workflow pushes it to a new
-# branch, opencode/issue-<number>-<YYYYMMDD-HHMM>, and answers on the issue
-# with what opencode said, as codex.yml does for Codex. It opens no pull
+# branch, layered/opencode/issue-<number>-<YYYYMMDD-HHMM>, and answers on the
+# issue with what opencode said, as codex.yml does for Codex. It opens no pull
 # request: that's for whoever asked, which Layered does as them, so CI runs on
 # it. On a pull request, opencode's GitHub action answers in the thread and
 # pushes to the pull request's own branch. A comment on an issue isn't
 # answered, as the action would open a pull request for it.
 #
-# It's /opencode rather than @opencode because an @mention notifies whichever
-# GitHub account has that name.
+# It's a slash rather than an @ because an @mention notifies whichever GitHub
+# account has that name. The mention, the branch, the secrets and the variable
+# are Layered's own, so this sits beside an opencode workflow the repository
+# has already, which answers /opencode.
 #
 # A line `Model: "<provider>/<model>"` picks the model opencode runs, e.g.
 # `Model: "anthropic/claude-opus-5-5"` or `Model: "groq/kimi-k3"`. It's read
 # from the comment that mentions opencode, else from the issue or pull
 # request's description, so a thread keeps the model it was started with.
 # Layered writes one into each issue it opens, and each pull request it opens
-# for a change. Without one, it's the OPENCODE_MODEL repository variable
-# (Settings → Secrets and variables → Actions → Variables), else
+# for a change. Without one, it's the LAYERED_OPENCODE_MODEL repository
+# variable (Settings → Secrets and variables → Actions → Variables), else
 # anthropic/claude-sonnet-5-5.
 #
 # A line `Base: "<branch>"` in an issue starts the work from that branch
@@ -30,20 +32,21 @@ name: opencode
 # from an issue only, never a comment or a pull request.
 #
 # It needs the API key for the model's provider as a repository secret, one
-# of these, each of which can be given to opencode alone as OPENCODE_<name>
-# (e.g. OPENCODE_ANTHROPIC_API_KEY), which is read first. Layered writes those,
-# so opencode's keys are kept apart from Claude's and Codex's:
-#   ANTHROPIC_API_KEY   an API key from console.anthropic.com
-#   OPENAI_API_KEY      an API key from platform.openai.com
-#   OPENROUTER_API_KEY  an API key from openrouter.ai
-#   TOGETHER_API_KEY    an API key from api.together.ai, for togetherai/ models
-#   FIREWORKS_API_KEY   an API key from fireworks.ai, for fireworks-ai/ models
-#   GROQ_API_KEY        an API key from console.groq.com, for groq/ models
-#   CEREBRAS_API_KEY    an API key from cloud.cerebras.ai, for cerebras/ models
-#   GEMINI_API_KEY      an API key from aistudio.google.com, for google/ models
-#   XAI_API_KEY         an API key from console.x.ai, for xai/ models
-#   MISTRAL_API_KEY     an API key from console.mistral.ai, for mistral/ models
-#   OPENCODE_API_KEY    an API key from opencode.ai/zen, for opencode/ models
+# of these, each of which but the last can be given to opencode alone with
+# its name in it (e.g. LAYERED_OPENCODE_ANTHROPIC_API_KEY), which is read
+# first. Layered writes those, so opencode's keys are kept apart from Claude's
+# and Codex's:
+#   LAYERED_ANTHROPIC_API_KEY   an API key from console.anthropic.com
+#   LAYERED_OPENAI_API_KEY      an API key from platform.openai.com
+#   LAYERED_OPENROUTER_API_KEY  an API key from openrouter.ai
+#   LAYERED_TOGETHER_API_KEY    an API key from api.together.ai, for togetherai/ models
+#   LAYERED_FIREWORKS_API_KEY   an API key from fireworks.ai, for fireworks-ai/ models
+#   LAYERED_GROQ_API_KEY        an API key from console.groq.com, for groq/ models
+#   LAYERED_CEREBRAS_API_KEY    an API key from cloud.cerebras.ai, for cerebras/ models
+#   LAYERED_GEMINI_API_KEY      an API key from aistudio.google.com, for google/ models
+#   LAYERED_XAI_API_KEY         an API key from console.x.ai, for xai/ models
+#   LAYERED_MISTRAL_API_KEY     an API key from console.mistral.ai, for mistral/ models
+#   LAYERED_OPENCODE_API_KEY    an API key from opencode.ai/zen, for opencode/ models
 #
 # Models made in China are used through hosts in the US, EU or UK (Together,
 # Fireworks, Groq, Cerebras, OpenCode Zen), not through their makers' own APIs, so DeepSeek,
@@ -51,7 +54,7 @@ name: opencode
 #
 # Another provider opencode supports needs its key added to the secrets and
 # the three env blocks below, to the check, and to the secrets each app's
-# opencode.yml passes; models.dev lists each provider's variable name.
+# layered-opencode.yml passes; models.dev lists each provider's variable name.
 #
 # opencode acts on GitHub with this workflow's GITHUB_TOKEN, so the opencode
 # GitHub App doesn't need installing. Pushes made with it don't trigger other
@@ -63,11 +66,13 @@ name: opencode
 # token isn't left in the checkout, as the push below brings its own; on a
 # pull request it is, for the action to push with.
 
-# Called from the app's own .github/workflows/opencode.yml, which keeps the
-# triggers, the run's name and the permissions; this file is the rest.
+# Called from the app's own .github/workflows/layered-opencode.yml, which
+# keeps the triggers, the run's name and the permissions; this file is the
+# rest.
 #
 # Secrets are passed by name, as a repository owned by someone else can't
-# share all of its own with secrets: inherit.
+# share all of its own with secrets: inherit. The app's file passes each
+# LAYERED_ secret on under the name here, without the LAYERED_.
 
 on:
   workflow_call:
@@ -118,10 +123,10 @@ on:
 jobs:
   opencode:
     if: |
-      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '/opencode')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '/opencode')) ||
-      (github.event_name == 'issues' && (contains(github.event.issue.body, '/opencode') || contains(github.event.issue.title, '/opencode'))) ||
-      (github.event_name == 'pull_request' && (contains(github.event.pull_request.body, '/opencode') || contains(github.event.pull_request.title, '/opencode')))
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '/layered-opencode')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '/layered-opencode')) ||
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '/layered-opencode') || contains(github.event.issue.title, '/layered-opencode'))) ||
+      (github.event_name == 'pull_request' && (contains(github.event.pull_request.body, '/layered-opencode') || contains(github.event.pull_request.title, '/layered-opencode')))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -152,7 +157,7 @@ jobs:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           if [ -z "$ANTHROPIC_API_KEY$OPENAI_API_KEY$OPENROUTER_API_KEY$TOGETHER_API_KEY$FIREWORKS_API_KEY$GROQ_API_KEY$CEREBRAS_API_KEY$GEMINI_API_KEY$XAI_API_KEY$MISTRAL_API_KEY$OPENCODE_API_KEY" ]; then
-            echo "::error::Set the API key for the model's provider as a repository secret (Settings → Secrets and variables → Actions → Secrets): ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, TOGETHER_API_KEY, FIREWORKS_API_KEY, GROQ_API_KEY, CEREBRAS_API_KEY, GEMINI_API_KEY, XAI_API_KEY, MISTRAL_API_KEY or OPENCODE_API_KEY, or any but the last as OPENCODE_<name>."
+            echo "::error::Set the API key for the model's provider as a repository secret (Settings → Secrets and variables → Actions → Secrets): LAYERED_ANTHROPIC_API_KEY, LAYERED_OPENAI_API_KEY, LAYERED_OPENROUTER_API_KEY, LAYERED_TOGETHER_API_KEY, LAYERED_FIREWORKS_API_KEY, LAYERED_GROQ_API_KEY, LAYERED_CEREBRAS_API_KEY, LAYERED_GEMINI_API_KEY, LAYERED_XAI_API_KEY, LAYERED_MISTRAL_API_KEY or LAYERED_OPENCODE_API_KEY, or any but the last with OPENCODE after LAYERED (LAYERED_OPENCODE_ANTHROPIC_API_KEY)."
             exit 1
           fi
 
@@ -265,7 +270,7 @@ jobs:
         env:
           ASKED: ${{ github.event.comment.body }}
           THREAD: ${{ github.event.issue.body || github.event.pull_request.body }}
-          DEFAULT: ${{ vars.OPENCODE_MODEL || 'anthropic/claude-sonnet-5-5' }}
+          DEFAULT: ${{ vars.LAYERED_OPENCODE_MODEL || 'anthropic/claude-sonnet-5-5' }}
         run: |
           model_in() {
             printf '%s\n' "$1" | sed -nE 's#^[[:space:]]*Model:[[:space:]]*"([A-Za-z0-9._/:-]+)"[[:space:]]*$#\1#p' | tail -n 1
@@ -283,7 +288,7 @@ jobs:
         env:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
-          branch="opencode/issue-${ISSUE_NUMBER}-$(date -u +%Y%m%d-%H%M)"
+          branch="layered/opencode/issue-${ISSUE_NUMBER}-$(date -u +%Y%m%d-%H%M)"
           git checkout -b "$branch"
           echo "name=$branch" >> "$GITHUB_OUTPUT"
 
@@ -459,7 +464,7 @@ jobs:
           # Skips the opencode GitHub App, and the OIDC token exchange that
           # would need id-token: write.
           use_github_token: true
-          mentions: /opencode
+          mentions: /layered-opencode
           prompt: ${{ steps.prompt.outputs.text }}
 
   # Pushes them, in a job of its own (see publish.yml).

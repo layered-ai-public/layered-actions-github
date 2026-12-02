@@ -1,14 +1,18 @@
 name: Claude
 
-# Runs Claude Code when someone mentions @claude in an issue, a pull request's
-# description, a comment or a review. Claude answers in the thread and pushes
-# any changes it makes: to the pull request's own branch when there is one,
-# else to a new branch.
+# Runs Claude Code when someone mentions /layered-claude in an issue, a pull
+# request's description, a comment or a review. Claude answers in the thread
+# and pushes any changes it makes: to the pull request's own branch when there
+# is one, else to a new branch, layered/claude/issue-<number>-<YYYYMMDD-HHMM>.
+#
+# The mention, the branch and the secrets are Layered's own, so this sits
+# beside a Claude workflow the repository has already, which answers @claude,
+# without either taking the other's work or its key.
 #
 # It needs one of these repository secrets (Settings → Secrets and variables →
 # Actions → Secrets). Layered writes whichever fits the key it's given:
-#   ANTHROPIC_API_KEY        an API key from console.anthropic.com
-#   CLAUDE_CODE_OAUTH_TOKEN  a Pro or Max subscription token, from `claude setup-token`
+#   LAYERED_ANTHROPIC_API_KEY        an API key from console.anthropic.com
+#   LAYERED_CLAUDE_CODE_OAUTH_TOKEN  a Pro or Max subscription token, from `claude setup-token`
 #
 # A line `Model: "<id>"` picks the model Claude runs, e.g.
 # `Model: "claude-opus-5-5"`, or an alias like `Model: "opus"`. It's read from
@@ -34,11 +38,12 @@ name: Claude
 # don't trigger other workflows, so CI won't run on Claude's work until someone
 # pushes to it.
 
-# Called from the app's own .github/workflows/claude.yml, which keeps the
-# triggers, the run's name and the permissions; this file is the rest.
+# Called from the app's own .github/workflows/layered-claude.yml, which keeps
+# the triggers, the run's name and the permissions; this file is the rest.
 #
 # Secrets are passed by name, as a repository owned by someone else can't
-# share all of its own with secrets: inherit.
+# share all of its own with secrets: inherit. The app's file passes each
+# LAYERED_ secret on under the name here.
 
 on:
   workflow_call:
@@ -51,11 +56,11 @@ on:
 jobs:
   claude:
     if: |
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
-      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude'))) ||
-      (github.event_name == 'pull_request' && (contains(github.event.pull_request.body, '@claude') || contains(github.event.pull_request.title, '@claude')))
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '/layered-claude')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '/layered-claude')) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '/layered-claude')) ||
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '/layered-claude') || contains(github.event.issue.title, '/layered-claude'))) ||
+      (github.event_name == 'pull_request' && (contains(github.event.pull_request.body, '/layered-claude') || contains(github.event.pull_request.title, '/layered-claude')))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -78,7 +83,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           if [ -z "$ANTHROPIC_API_KEY" ] && [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
-            echo "::error::Set the ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN repository secret (Settings → Secrets and variables → Actions → Secrets)."
+            echo "::error::Set the LAYERED_ANTHROPIC_API_KEY or LAYERED_CLAUDE_CODE_OAUTH_TOKEN repository secret (Settings → Secrets and variables → Actions → Secrets)."
             exit 1
           fi
 
@@ -200,6 +205,10 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Left empty, the action would fetch a Claude GitHub App token instead.
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          # Layered's own, not the action's @claude and claude/, which a Claude
+          # workflow of the repository's own would answer and push to.
+          trigger_phrase: /layered-claude
+          branch_prefix: layered/claude/
           # On an issue, the action cuts its branch from this: it fetches the
           # base, checks it out and branches from it. Empty is the default
           # branch.

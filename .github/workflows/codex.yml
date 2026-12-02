@@ -1,11 +1,14 @@
 name: Codex
 
-# Runs Codex when someone opens an issue that mentions @codex. Codex makes the
-# change, and this workflow pushes it to a new branch,
-# codex/issue-<number>-<YYYYMMDD-HHMM>, and answers on the issue with what
-# Codex said.
+# Runs Codex when someone opens an issue that mentions /layered-codex. Codex
+# makes the change, and this workflow pushes it to a new branch,
+# layered/codex/issue-<number>-<YYYYMMDD-HHMM>, and answers on the issue with
+# what Codex said.
 #
-# It needs the OPENAI_API_KEY repository secret (Settings → Secrets and
+# The mention, the branch and the secret are Layered's own, so this sits
+# beside whatever the repository has already that answers @codex.
+#
+# It needs the LAYERED_OPENAI_API_KEY repository secret (Settings → Secrets and
 # variables → Actions → Secrets): an API key from platform.openai.com. Layered
 # writes it when Codex is added to the app with a key.
 #
@@ -24,11 +27,12 @@ name: Codex
 # trigger other workflows, so CI won't run on Codex's branch until someone
 # pushes to it.
 
-# Called from the app's own .github/workflows/codex.yml, which keeps the
-# triggers, the run's name and the permissions; this file is the rest.
+# Called from the app's own .github/workflows/layered-codex.yml, which keeps
+# the triggers, the run's name and the permissions; this file is the rest.
 #
 # Secrets are passed by name, as a repository owned by someone else can't
-# share all of its own with secrets: inherit.
+# share all of its own with secrets: inherit. The app's file passes its
+# LAYERED_ secret on under the name here.
 
 on:
   workflow_call:
@@ -38,7 +42,7 @@ on:
 
 jobs:
   codex:
-    if: contains(github.event.issue.body, '@codex') || contains(github.event.issue.title, '@codex')
+    if: contains(github.event.issue.body, '/layered-codex') || contains(github.event.issue.title, '/layered-codex')
     # The action can't drop sudo on Ubuntu 26.04, which ubuntu-latest now is:
     # https://github.com/openai/codex-action/issues/188. Move back to
     # ubuntu-latest once that's fixed.
@@ -60,7 +64,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           if [ -z "$OPENAI_API_KEY" ]; then
-            echo "::error::Set the OPENAI_API_KEY repository secret (Settings → Secrets and variables → Actions → Secrets)."
+            echo "::error::Set the LAYERED_OPENAI_API_KEY repository secret (Settings → Secrets and variables → Actions → Secrets)."
             exit 1
           fi
 
@@ -173,7 +177,7 @@ jobs:
         env:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
-          branch="codex/issue-${ISSUE_NUMBER}-$(date -u +%Y%m%d-%H%M)"
+          branch="layered/codex/issue-${ISSUE_NUMBER}-$(date -u +%Y%m%d-%H%M)"
           git checkout -b "$branch"
           echo "name=$branch" >> "$GITHUB_OUTPUT"
 
