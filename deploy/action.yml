@@ -19,8 +19,11 @@ inputs:
   destination:
     description: Kamal destination (blank for the default config)
     required: false
+  commit:
+    description: The commit to deploy (blank for the head of the branch the run is on)
+    required: false
   ssh_private_key:
-    description: The environment's SSH_PRIVATE_KEY secret
+    description: The environment's LAYERED_SSH_PRIVATE_KEY secret
     required: true
   rails_master_key:
     description: The environment's RAILS_MASTER_KEY secret
@@ -34,7 +37,7 @@ runs:
     # error. Check up front instead.
     - name: Check deploy configuration
       env:
-        SSH_PRIVATE_KEY: ${{ inputs.ssh_private_key }}
+        LAYERED_SSH_PRIVATE_KEY: ${{ inputs.ssh_private_key }}
         RAILS_MASTER_KEY: ${{ inputs.rails_master_key }}
         DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
       shell: bash
@@ -46,7 +49,7 @@ runs:
             missing=1
           fi
         done
-        for name in SSH_PRIVATE_KEY RAILS_MASTER_KEY; do
+        for name in LAYERED_SSH_PRIVATE_KEY RAILS_MASTER_KEY; do
           if [ -z "${!name}" ]; then
             echo "::error::Secret $name is not set for the $DEPLOY_ENVIRONMENT environment (Settings → Environments)."
             missing=1
@@ -54,7 +57,11 @@ runs:
         done
         exit $missing
 
+    # Layered names the commit: the one whose checks passed, or the branch's
+    # head as someone pressed Deploy. The branch may have moved on since.
     - uses: actions/checkout@v6
+      with:
+        ref: ${{ inputs.commit }}
 
     - uses: ruby/setup-ruby@v1
       with:
@@ -63,11 +70,11 @@ runs:
     # config/deploy.yml takes the key's path from KAMAL_SSH_KEY.
     - name: Write the deploy key
       env:
-        SSH_PRIVATE_KEY: ${{ inputs.ssh_private_key }}
+        LAYERED_SSH_PRIVATE_KEY: ${{ inputs.ssh_private_key }}
       shell: bash
       run: |
         mkdir -p ~/.ssh
-        echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+        echo "$LAYERED_SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
         chmod 600 ~/.ssh/deploy_key
         echo "KAMAL_SSH_KEY=$HOME/.ssh/deploy_key" >> "$GITHUB_ENV"
 

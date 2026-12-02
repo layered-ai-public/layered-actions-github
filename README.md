@@ -47,7 +47,7 @@ Both are read from the branch the agent starts from. The script is given none of
 
 The coding agents' workflows take the app's repository secrets by name, each passed on from the app's `LAYERED_` one, as `secrets: inherit` only works between repositories with the same owner, and apps aren't owned by this repository's. A new secret has to be declared here and passed by each app's file.
 
-`deploy`, `remove` and `server-keys` need the secrets of the GitHub Environment being deployed, which Layered writes there. GitHub gives those only to a job in the app's own repository that names the environment: a reusable workflow owned by someone else gets the environment's variables but none of its secrets, and the app's file can't pass them, since a job that calls a workflow can't name an environment. So these three are composite actions. The job stays in the app's file, naming the environment, and passes `SSH_PRIVATE_KEY` and `RAILS_MASTER_KEY` to the action as inputs.
+`deploy`, `remove` and `server-keys` need the secrets of the GitHub Environment being deployed, which Layered writes there. GitHub gives those only to a job in the app's own repository that names the environment: a reusable workflow owned by someone else gets the environment's variables but none of its secrets, and the app's file can't pass them, since a job that calls a workflow can't name an environment. So these three are composite actions. The job stays in the app's file, naming the environment, and passes `LAYERED_SSH_PRIVATE_KEY` and `RAILS_MASTER_KEY` to the action as inputs.
 
 Every app trusts this repository with its deploy keys, its Rails master key and its agents' API keys. Keep write access to it, and to its tags, to as few people as can manage it.
 

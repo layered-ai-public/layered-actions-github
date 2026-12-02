@@ -30,7 +30,7 @@ inputs:
     description: Every key of the project deploying to the server, one per line
     required: true
   ssh_private_key:
-    description: The environment's SSH_PRIVATE_KEY secret
+    description: The environment's LAYERED_SSH_PRIVATE_KEY secret
     required: true
 
 runs:
@@ -92,11 +92,11 @@ runs:
 
     - name: Write the deploy key
       env:
-        SSH_PRIVATE_KEY: ${{ inputs.ssh_private_key }}
+        LAYERED_SSH_PRIVATE_KEY: ${{ inputs.ssh_private_key }}
       shell: bash
       run: |
         mkdir -p ~/.ssh
-        echo "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+        echo "$LAYERED_SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
         chmod 600 ~/.ssh/deploy_key
 
     # Logs in as config/deploy.yml's ssh user, as Kamal does.
