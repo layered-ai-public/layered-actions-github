@@ -403,6 +403,24 @@ jobs:
           OPENCODE_OUTCOME: ${{ steps.opencode.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # What opencode used, for Layered's Usage page: the tokens and the
+          # cost, as opencode prices it, of every message it wrote, summed
+          # from its own database, and a turn for each. The runner is new for
+          # each run, so that's this run's and no other's, whichever sessions
+          # it spread over. Never worth failing the answer over; what went
+          # wrong is left in the log.
+          usage=$(opencode db --format json "
+            SELECT CAST(COALESCE(SUM(json_extract(data, '\$.tokens.input')), 0) AS INTEGER) AS input_tokens,
+                   CAST(COALESCE(SUM(COALESCE(json_extract(data, '\$.tokens.output'), 0)
+                     + COALESCE(json_extract(data, '\$.tokens.reasoning'), 0)), 0) AS INTEGER) AS output_tokens,
+                   CAST(COALESCE(SUM(json_extract(data, '\$.tokens.cache.read')), 0) AS INTEGER) AS cache_read_tokens,
+                   CAST(COALESCE(SUM(json_extract(data, '\$.tokens.cache.write')), 0) AS INTEGER) AS cache_write_tokens,
+                   COUNT(*) AS turns,
+                   COALESCE(SUM(json_extract(data, '\$.cost')), 0) AS cost_usd
+            FROM message
+            WHERE json_extract(data, '\$.role') = 'assistant' AND json_extract(data, '\$.tokens.input') IS NOT NULL" |
+            jq -c '.[0] | select(.turns > 0)' || true)
+          echo "Usage: ${usage:-not found}"
           {
             if [ "$OPENCODE_OUTCOME" != "success" ]; then
               echo "opencode didn't finish. See [the run]($RUN_URL)."
@@ -421,6 +439,10 @@ jobs:
             # this comment from any other on the issue.
             echo
             echo "<!-- $RUN_URL -->"
+            # What the agent used, for Layered's Usage page, the same way.
+            if [ -n "$usage" ]; then
+              echo "<!-- layered-usage $usage -->"
+            fi
           } > "$RUNNER_TEMP/answer.md"
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/answer.md"
 
