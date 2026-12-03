@@ -263,7 +263,7 @@ jobs:
           # to read as Claude's does. Codex gives no cost. Never worth
           # failing the answer over.
           usage=""
-          log=$(find "$RUNNER_TEMP/codex-home/sessions" "$HOME/.codex/sessions" -name 'rollout-*.jsonl' 2>/dev/null | sort | tail -n 1)
+          log=$(find "$RUNNER_TEMP/codex-home/sessions" "$HOME/.codex/sessions" -name 'rollout-*.jsonl' 2>/dev/null | sort | tail -n 1 || true)
           if [ -n "$log" ]; then
             usage=$(jq -c -s '[.[] | .payload? | select(.type? == "token_count" and .info != null)] | select(length > 0)
               | (last.info.total_token_usage) as $total

@@ -50,7 +50,9 @@ runs:
       env:
         LAYERED_URL: ${{ inputs.layered-url }}
       run: |
-        set -uo pipefail
+        # GitHub runs this with -e, which would end the step, and the run, at
+        # the first refusal, before the lines below could make light of it.
+        set +e -uo pipefail
         url=${LAYERED_URL%/}
         if [ -z "$url" ]; then
           echo "No LAYERED_URL variable, so the agent works on this repository alone."
