@@ -403,6 +403,22 @@ jobs:
           OPENCODE_OUTCOME: ${{ steps.opencode.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # What opencode used, for Layered's Usage page: the tokens and the
+          # cost, as opencode prices it, of each of its messages in the
+          # session it just ran, and a turn for each. Never worth failing
+          # the answer over.
+          usage=""
+          session=$(opencode session list --max-count 1 --format json 2>/dev/null | jq -r '.[0].id // empty' 2>/dev/null || true)
+          if [ -n "$session" ]; then
+            usage=$(opencode export "$session" 2>/dev/null | jq -c '
+              [.. | objects | select(.role? == "assistant" and (.tokens? | type) == "object")] | select(length > 0)
+              | {input_tokens: (map(.tokens.input // 0) | add | floor),
+                 output_tokens: (map((.tokens.output // 0) + (.tokens.reasoning // 0)) | add | floor),
+                 cache_read_tokens: (map(.tokens.cache.read // 0) | add | floor),
+                 cache_write_tokens: (map(.tokens.cache.write // 0) | add | floor),
+                 turns: length,
+                 cost_usd: (map(.cost // 0) | add)}' 2>/dev/null || true)
+          fi
           {
             if [ "$OPENCODE_OUTCOME" != "success" ]; then
               echo "opencode didn't finish. See [the run]($RUN_URL)."
@@ -421,6 +437,10 @@ jobs:
             # this comment from any other on the issue.
             echo
             echo "<!-- $RUN_URL -->"
+            # What the agent used, for Layered's Usage page, the same way.
+            if [ -n "$usage" ]; then
+              echo "<!-- layered-usage $usage -->"
+            fi
           } > "$RUNNER_TEMP/answer.md"
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/answer.md"
 

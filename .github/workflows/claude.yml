@@ -200,6 +200,7 @@ jobs:
           echo "id=$model" >> "$GITHUB_OUTPUT"
 
       - uses: anthropics/claude-code-action@v1
+        id: claude
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -222,6 +223,34 @@ jobs:
             --allowedTools "Bash"
             ${{ steps.add_dirs.outputs.args }}
             ${{ steps.model.outputs.id && format('--model {0}', steps.model.outputs.id) || '' }}
+
+      # What Claude used, for Layered's Usage page: its tokens, turns and its
+      # own estimate of the cost at list price, from the end of the action's
+      # log, added to the comment Claude answered with, where GitHub doesn't
+      # show it: <!-- layered-usage {...} -->. Only on an issue, which is how
+      # Layered starts a run, and never worth failing the run over.
+      - name: Report what Claude used
+        if: always() && github.event_name == 'issues' && steps.claude.outputs.execution_file != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          usage=$(jq -c '[.[] | select(.type == "result" and .usage != null)] | last | select(. != null) | {
+            input_tokens: (.usage.input_tokens // 0),
+            output_tokens: (.usage.output_tokens // 0),
+            cache_read_tokens: (.usage.cache_read_input_tokens // 0),
+            cache_write_tokens: (.usage.cache_creation_input_tokens // 0),
+            turns: .num_turns,
+            cost_usd: .total_cost_usd}' "$EXECUTION_FILE")
+          [ -n "$usage" ] || exit 0
+          comment=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}/comments?per_page=100" \
+            --jq "[.[] | select(.user.type == \"Bot\" and (.body | contains(\"/actions/runs/${GITHUB_RUN_ID}\")))] | last | .id // empty")
+          [ -n "$comment" ] || exit 0
+          gh api "repos/${GITHUB_REPOSITORY}/issues/comments/${comment}" --jq .body > "$RUNNER_TEMP/comment.md"
+          printf '\n\n<!-- layered-usage %s -->\n' "$usage" >> "$RUNNER_TEMP/comment.md"
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${comment}" -F "body=@$RUNNER_TEMP/comment.md" > /dev/null
 
       # What the agent changed in the app's other repositories, for the
       # publish job to push (see hand-over-changes/action.yml).

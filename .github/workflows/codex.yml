@@ -257,6 +257,22 @@ jobs:
           FINAL_MESSAGE: ${{ steps.codex.outputs.final-message }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # What Codex used, for Layered's Usage page: the running total its
+          # session log ends with, and a turn for each time it counted.
+          # OpenAI counts cached input within the input, so it's taken out,
+          # to read as Claude's does. Codex gives no cost. Never worth
+          # failing the answer over.
+          usage=""
+          log=$(find "$RUNNER_TEMP/codex-home/sessions" "$HOME/.codex/sessions" -name 'rollout-*.jsonl' 2>/dev/null | sort | tail -n 1)
+          if [ -n "$log" ]; then
+            usage=$(jq -c -s '[.[] | .payload? | select(.type? == "token_count" and .info != null)] | select(length > 0)
+              | (last.info.total_token_usage) as $total
+              | {input_tokens: ([$total.input_tokens - ($total.cached_input_tokens // 0), 0] | max),
+                 output_tokens: $total.output_tokens,
+                 cache_read_tokens: ($total.cached_input_tokens // 0),
+                 cache_write_tokens: ($total.cache_write_input_tokens // 0),
+                 turns: length}' "$log" 2>/dev/null || true)
+          fi
           {
             if [ "$CODEX_OUTCOME" != "success" ]; then
               echo "Codex didn't finish. See [the run]($RUN_URL)."
@@ -271,6 +287,10 @@ jobs:
             # this comment from any other on the issue.
             echo
             echo "<!-- $RUN_URL -->"
+            # What the agent used, for Layered's Usage page, the same way.
+            if [ -n "$usage" ]; then
+              echo "<!-- layered-usage $usage -->"
+            fi
           } > reply.md
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file reply.md
 
