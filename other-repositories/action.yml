@@ -1,7 +1,8 @@
 name: Other repositories
 description: >
-  Checks out the app's other repositories beside this one, read-only, for a
-  coding agent to read as it works on an issue Layered opened.
+  Checks out the app's other repositories beside this one, and fetches the
+  files the issue was given, for a coding agent to read as it works on an
+  issue Layered opened.
 
 # Layered says which repositories, and gives a token that reads only them, in
 # answer to GitHub's identity token for this job, which names the workflow run:
@@ -17,9 +18,17 @@ description: >
 # token given to the clone only, and revoked once they're cloned, so the
 # agent never holds a token that works. What the agent changes in them is handed over by
 # hand-over-changes, and pushed by the publish workflow, in a job of its own.
-# Nothing here fails the run:
+# None of that fails the run:
 # without LAYERED_URL, or if Layered says no, the agent works on this
 # repository alone, as before.
+#
+# The files someone added to the task are fetched too, into a folder beside
+# the checkout that Layered names (layered-files), which the issue tells the
+# agent to read. Each comes by a link to the app's own bucket, good for a few
+# minutes, and Layered says its name and size. Beside the checkout, so none
+# is committed by accident. Unlike a repository, a file that can't be fetched
+# does fail the run, by name: the issue asks for work from it, and an agent
+# without it would guess.
 #
 # The job needs the id-token: write permission, which the app's own workflow
 # has to grant too.
@@ -32,7 +41,7 @@ inputs:
 
 outputs:
   folders:
-    description: "Each repository's folder, an absolute path, one to a line. Empty when there are none."
+    description: "Each repository's folder, and the files' if there are any, an absolute path, one to a line. Empty when there are none."
     value: ${{ steps.clone.outputs.folders }}
   repositories:
     description: "Each repository's owner/name, one to a line."
@@ -44,7 +53,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Check out the app's other repositories
+    - name: Check out the app's other repositories, and fetch its files
       id: clone
       shell: bash
       env:
@@ -80,7 +89,6 @@ runs:
         [ -n "$token" ] && echo "::add-mask::$token"
         if [ "$(jq '.repositories | length' <<<"$answer")" = 0 ]; then
           echo "The app has no other repositories this run can reach."
-          exit 0
         fi
 
         auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 -w0)"
@@ -109,12 +117,54 @@ runs:
         done < <(jq -c '.repositories[]' <<<"$answer")
 
         # It lasts an hour otherwise; nothing after this needs it.
-        curl -sS -o /dev/null -X DELETE -H "Authorization: Bearer $token" -H "Accept: application/vnd.github+json" \
-          https://api.github.com/installation/token || echo "::warning::Couldn't revoke the token that read them."
+        if [ -n "$token" ]; then
+          curl -sS -o /dev/null -X DELETE -H "Authorization: Bearer $token" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/installation/token || echo "::warning::Couldn't revoke the token that read them."
+        fi
+
+        # The task's files, in the folder Layered names beside the checkout.
+        # A name is a file's own and no path, and a link is as good as the
+        # file while it lasts, so it's kept out of the log.
+        if [ "$(jq '.files // [] | length' <<<"$answer")" != 0 ]; then
+          files_folder=$(jq -r '.files_folder // empty' <<<"$answer")
+          if [[ ! "$files_folder" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::Layered named no folder for the task's files that can be one here."
+            exit 1
+          fi
+          folder="$parent/$files_folder"
+          if [ -e "$folder" ]; then
+            echo "::error::The task's files go in ../$files_folder, which one of the app's repositories is checked out in. Rename the repository, or start the task without files."
+            exit 1
+          fi
+          mkdir "$folder"
+          while read -r file; do
+            name=$(jq -r .name <<<"$file")
+            size=$(jq -r .byte_size <<<"$file")
+            link=$(jq -r .url <<<"$file")
+            echo "::add-mask::$link"
+            if [[ ! "$name" =~ ^[A-Za-z0-9._-]+$ || "$name" =~ ^\.+$ || ! "$size" =~ ^[0-9]+$ ]]; then
+              echo "::error::Couldn't fetch one of the task's files: $name isn't a name a file can have here."
+              exit 1
+            fi
+            if ! curl -sSf --retry 2 --max-time 300 --max-filesize "$size" -o "$folder/$name" "$link"; then
+              echo "::error::Couldn't fetch $name, one of the task's files. It may have been deleted, or the app's bucket may no longer let Layered read it."
+              exit 1
+            fi
+            if [ "$(stat -c %s "$folder/$name")" != "$size" ]; then
+              echo "::error::$name, one of the task's files, isn't the size Layered said it was."
+              exit 1
+            fi
+            echo "Fetched $name into ../$files_folder"
+          done < <(jq -c '.files[]' <<<"$answer")
+          folders+=("$folder")
+        fi
 
         [ ${#folders[@]} -gt 0 ] || exit 0
         {
           echo "folders<<FOLDERS"; printf '%s\n' "${folders[@]}"; echo "FOLDERS"
-          echo "repositories<<REPOSITORIES"; printf '%s\n' "${repositories[@]}"; echo "REPOSITORIES"
-          echo "bases<<BASES"; printf '%s\n' "${bases[@]}"; echo "BASES"
+          # Left unset with files alone, as there's then nothing to hand over.
+          if [ ${#repositories[@]} -gt 0 ]; then
+            echo "repositories<<REPOSITORIES"; printf '%s\n' "${repositories[@]}"; echo "REPOSITORIES"
+            echo "bases<<BASES"; printf '%s\n' "${bases[@]}"; echo "BASES"
+          fi
         } >> "$GITHUB_OUTPUT"

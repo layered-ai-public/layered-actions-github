@@ -203,7 +203,8 @@ jobs:
           fetch-depth: 1
           persist-credentials: ${{ github.event_name != 'issues' }}
 
-      # The app's other repositories, beside this checkout, for opencode to
+      # The files the task was given, in a folder of their own beside this
+      # checkout, and the app's other repositories there too, for opencode to
       # read and change. Only on an issue, which is how Layered starts a run.
       - name: Check out the app's other repositories
         if: github.event_name == 'issues'
