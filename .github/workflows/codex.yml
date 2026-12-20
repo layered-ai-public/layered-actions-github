@@ -107,7 +107,8 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # The app's other repositories, beside this checkout, for Codex to read and change.
+      # The app's other repositories, beside this checkout, for Codex to read and change,
+      # and the files the task was given, in a folder of their own there.
       - name: Check out the app's other repositories
         id: others
         uses: layered-ai-public/layered-actions-github/other-repositories@v1

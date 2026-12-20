@@ -123,7 +123,8 @@ jobs:
           ref: ${{ steps.base.outputs.branch && format('refs/heads/{0}', steps.base.outputs.branch) || '' }}
           fetch-depth: 1
 
-      # The app's other repositories, beside this checkout, for Claude to read.
+      # The app's other repositories, beside this checkout, for Claude to read,
+      # and the files the task was given, in a folder of their own there.
       # Only on an issue, which is how Layered starts a run.
       - name: Check out the app's other repositories
         if: github.event_name == 'issues'
