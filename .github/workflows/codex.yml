@@ -42,7 +42,10 @@ on:
 
 jobs:
   codex:
-    if: contains(github.event.issue.body, '/layered-codex') || contains(github.event.issue.title, '/layered-codex')
+    # Issues only: a comment on an issue carries that issue too, so without
+    # naming the event every comment on one that mentions Codex would start
+    # it again, once a repository's own file passes comments on.
+    if: github.event_name == 'issues' && (contains(github.event.issue.body, '/layered-codex') || contains(github.event.issue.title, '/layered-codex'))
     # The action can't drop sudo on Ubuntu 26.04, which ubuntu-latest now is:
     # https://github.com/openai/codex-action/issues/188. Move back to
     # ubuntu-latest once that's fixed.
