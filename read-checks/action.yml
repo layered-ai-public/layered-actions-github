@@ -26,9 +26,9 @@ outputs:
   body:
     description: The issue's body without them.
     value: ${{ steps.read.outputs.body }}
-  file:
-    description: Where they are, for run-checks.
-    value: ${{ steps.read.outputs.file }}
+  asked:
+    description: The checks, as the issue has them, for run-checks.
+    value: ${{ steps.read.outputs.asked }}
 
 runs:
   using: composite

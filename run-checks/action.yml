@@ -14,7 +14,8 @@ description: >
 # Without either it needs a person. A blocking one that doesn't pass, or that
 # couldn't be run, such as when the skill it names isn't here (see
 # other-repositories), holds back those after it. What a check changed before its
-# agent failed, or ran out of time, is put back.
+# agent failed, or ran out of time, is put back. So is what it changed in a
+# repository's workflows, which can't be pushed, and it then needs a person.
 #
 # The agents run in a step that isn't given the token that pushes. The agent has to be ready to run by its command: Codex's action sets
 # it up and holds its key; Claude and opencode take theirs from the
@@ -28,8 +29,8 @@ description: >
 #    "results": [{"title", "ran", "passed", "changed", "reply"}]}
 
 inputs:
-  file:
-    description: read-checks' file output.
+  asked:
+    description: read-checks' asked output.
     required: true
   agent:
     description: claude, codex or opencode.
@@ -125,7 +126,7 @@ runs:
       id: run
       shell: bash
       env:
-        CHECKS: ${{ inputs.file }}
+        ASKED: ${{ inputs.asked }}
         AGENT: ${{ inputs.agent }}
         MODEL: ${{ inputs.model }}
         FOLDERS: ${{ inputs.folders }}

@@ -327,7 +327,7 @@ jobs:
         continue-on-error: ${{ steps.checks.outputs.only != 'true' }}
         uses: layered-ai-public/layered-actions-github/run-checks@v1
         with:
-          file: ${{ steps.checks.outputs.file }}
+          asked: ${{ steps.checks.outputs.asked }}
           agent: codex
           model: ${{ steps.model.outputs.id }}
           folders: ${{ steps.others.outputs.folders }}

@@ -15,7 +15,10 @@ work="$RUNNER_TEMP/checks"
 results="$RUNNER_TEMP/check-results.json"
 usage="$RUNNER_TEMP/check-usage.json"
 mkdir -p "$work"
-echo '[]' > "$work/found.json"
+# Here, and not in a file, which what runs meanwhile could change.
+checks=$(base64 -d <<<"$ASKED")
+unset ASKED
+found='[]'
 echo '[]' > "$work/used.json"
 
 # This repository first, then the app's others, beside it.
@@ -57,6 +60,30 @@ tree_of() {
   GIT_INDEX_FILE="$index" git -C "$1" write-tree
 }
 
+# The same of only its workflows.
+workflows_of() {
+  local index="$work/index"
+  rm -f "$index"
+  GIT_INDEX_FILE="$index" git -C "$1" read-tree HEAD
+  GIT_INDEX_FILE="$index" git -C "$1" add -A -- .github/workflows 2>/dev/null || true
+  GIT_INDEX_FILE="$index" git -C "$1" write-tree
+}
+
+# Puts back any workflow changed since save_place; false when none was.
+restore_workflows() {
+  local index="$work/index" changed=1
+  for i in "${!repositories[@]}"; do
+    [ "$(workflows_of "${repositories[$i]}")" != "${workflows[$i]}" ] || continue
+    changed=0
+    rm -rf "${repositories[$i]}/.github/workflows"
+    rm -f "$index"
+    GIT_INDEX_FILE="$index" git -C "${repositories[$i]}" read-tree "${workflows[$i]}"
+    GIT_INDEX_FILE="$index" git -C "${repositories[$i]}" ls-files -z -- .github/workflows |
+      GIT_INDEX_FILE="$index" git -C "${repositories[$i]}" checkout-index -q -f -z --stdin
+  done
+  return "$changed"
+}
+
 # This repository's last commit with what's changed since save_place, and not
 # what was changed before it, such as by the app's setup.
 tree_with_changes() {
@@ -70,11 +97,12 @@ tree_with_changes() {
 }
 
 save_place() {
-  heads=() branches=() trees=()
+  heads=() branches=() trees=() workflows=()
   for repository in "${repositories[@]}"; do
     heads+=("$(git -C "$repository" rev-parse HEAD)")
     branches+=("$(git -C "$repository" symbolic-ref -q HEAD || true)")
     trees+=("$(tree_of "$repository")")
+    workflows+=("$(workflows_of "$repository")")
   done
 }
 
@@ -99,6 +127,7 @@ discard_changes() {
     git -C "${repositories[$i]}" checkout-index -q -f -a
     git -C "${repositories[$i]}" clean -fdq
   done
+  restore_workflows || true
 }
 
 anything_changed() {
@@ -171,12 +200,12 @@ run_agent() {
   return "$status"
 }
 
-total=$(jq '.checks | length' "$CHECKS")
+total=$(jq '.checks | length' <<<"$checks")
 held_by=""
 for ((n = 0; n < total; n++)); do
-  title=$(jq -r ".checks[$n].title" "$CHECKS")
-  blocking=$(jq -r ".checks[$n].blocking == true" "$CHECKS")
-  skill=$(jq -r ".checks[$n].skill // empty" "$CHECKS")
+  title=$(jq -r ".checks[$n].title" <<<"$checks")
+  blocking=$(jq -r ".checks[$n].blocking == true" <<<"$checks")
+  skill=$(jq -r ".checks[$n].skill // empty" <<<"$checks")
   ran=false passed=false changed=false reply=""
   left=$((deadline - SECONDS))
 
@@ -189,7 +218,10 @@ for ((n = 0; n < total; n++)); do
     reply="Its skill, $skill, wasn't given to this run."
   else
     echo "::group::Check $((n + 1)) of $total: ${title//$'\n'/ }"
-    jq -r "\"\(.about // \"\")\n\n\(.checks[$n].prompt)\"" "$CHECKS" > "$work/prompt.md"
+    # GitHub takes lines it prints as commands otherwise, whoever wrote them.
+    resume=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    echo "::stop-commands::$resume"
+    jq -r "\"\(.about // \"\")\n\n\(.checks[$n].prompt)\"" <<<"$checks" > "$work/prompt.md"
     save_place
     status=0
     run_agent "$work/prompt.md" $((left < CHECK_SECONDS ? left : CHECK_SECONDS)) || status=$?
@@ -209,6 +241,10 @@ for ((n = 0; n < total; n++)); do
       if grep -qi passed <<<"$result"; then passed=true; fi
       # The end of a long one, where it says what's left.
       reply=$(grep -viE "$RESULT_LINE" "$work/reply.md" | tail -c "$REPLY_BYTES" | iconv -c -f utf-8 -t utf-8 || true)
+      if restore_workflows; then
+        passed=false
+        reply="$reply"$'\n\n'"It changed this repository's GitHub workflows, which can't be pushed from here, so that was put back."
+      fi
       if anything_changed; then
         changed=true
         tree=$(tree_with_changes)
@@ -220,19 +256,20 @@ for ((n = 0; n < total; n++)); do
         fi
       fi
     fi
+    echo
+    echo "::$resume::"
     echo "::endgroup::"
   fi
 
   echo "$title: ran $ran, passed $passed, changed $changed"
   if [ "$blocking" = true ] && [ "$passed" = false ] && [ -z "$held_by" ]; then held_by="$title"; fi
-  jq -c --arg title "$title" --arg reply "$reply" \
+  found=$(jq -c --arg title "$title" --arg reply "$reply" \
     --argjson ran "$ran" --argjson passed "$passed" --argjson changed "$changed" \
-    '. + [{title: $title, ran: $ran, passed: $passed, changed: $changed, reply: ($reply | gsub("^\\s+|\\s+$"; ""))}]' \
-    "$work/found.json" > "$work/found.next" && mv "$work/found.next" "$work/found.json"
+    '. + [{title: $title, ran: $ran, passed: $passed, changed: $changed, reply: ($reply | gsub("^\\s+|\\s+$"; ""))}]' <<<"$found")
 done
 
 jq -c --argjson commits "$commits" --arg name "$GITHUB_REPOSITORY" --arg left "$(git rev-parse HEAD)" \
-  '{commits: $commits, left: {($name): $left}, results: .}' "$work/found.json" > "$results"
+  '{commits: $commits, left: {($name): $left}, results: .}' <<<"$found" > "$results"
 # Added up, with no cost where none of them gave one.
 jq -c 'select(length > 0) | reduce .[] as $one ({}; reduce ($one | to_entries[] | select(.value != null)) as $entry (.; .[$entry.key] += $entry.value))' \
   "$work/used.json" > "$usage"

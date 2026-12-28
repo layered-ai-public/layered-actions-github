@@ -483,7 +483,7 @@ jobs:
           MISTRAL_API_KEY: ${{ secrets.OPENCODE_MISTRAL_API_KEY || secrets.MISTRAL_API_KEY }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         with:
-          file: ${{ steps.checks.outputs.file }}
+          asked: ${{ steps.checks.outputs.asked }}
           agent: opencode
           model: ${{ steps.model.outputs.id }}
           folders: ${{ steps.others.outputs.folders }}
