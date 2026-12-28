@@ -126,9 +126,8 @@ jobs:
           ref: ${{ steps.base.outputs.branch && format('refs/heads/{0}', steps.base.outputs.branch) || '' }}
           fetch-depth: 1
 
-      # The app's checks the issue asks for, and the issue without them for
-      # Claude (see read-checks/action.yml): after what it asks for, or in
-      # place of it, when they're all there is to do.
+      # The app's checks the issue asks for (see read-checks/action.yml): after
+      # what it asks for, or in place of it, when they're all there is to do.
       - name: Read the checks
         if: github.event_name == 'issues'
         id: checks
@@ -273,24 +272,6 @@ jobs:
           printf '\n\n<!-- layered-usage %s -->\n' "$usage" >> "$RUNNER_TEMP/comment.md"
           gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${comment}" -F "body=@$RUNNER_TEMP/comment.md" > /dev/null
 
-      # Whether it changed anything, for its checks to run on: committed here,
-      # or left in the app's other repositories.
-      - name: Look for changes
-        if: steps.checks.outputs.any == 'true' && steps.checks.outputs.only != 'true'
-        id: changes
-        env:
-          STARTED: ${{ steps.started.outputs.commit }}
-          BASES: ${{ steps.others.outputs.bases }}
-        run: |
-          made=false
-          [ "$(git rev-parse HEAD)" = "$STARTED" ] || made=true
-          while read -r name base; do
-            [ -n "$name" ] || continue
-            folder="$(dirname "$GITHUB_WORKSPACE")/${name#*/}"
-            if [ -n "$(git -C "$folder" status --porcelain)" ] || [ "$(git -C "$folder" rev-parse HEAD)" != "$base" ]; then made=true; fi
-          done <<<"$BASES"
-          echo "made=$made" >> "$GITHUB_OUTPUT"
-
       # The action leaves Claude Code installed when it's run before them.
       - name: Install Claude Code
         if: steps.checks.outputs.only == 'true'
@@ -300,7 +281,7 @@ jobs:
       # build, once it's pushed something, when whatever goes wrong with them
       # is no reason to fail the build; or by themselves.
       - name: Run the app's checks
-        if: steps.checks.outputs.any == 'true' && (steps.checks.outputs.only == 'true' || steps.changes.outputs.made == 'true')
+        if: steps.checks.outputs.any == 'true'
         continue-on-error: ${{ steps.checks.outputs.only != 'true' }}
         uses: layered-ai-public/layered-actions-github/run-checks@v1
         env:
@@ -312,6 +293,7 @@ jobs:
           model: ${{ steps.model.outputs.id }}
           folders: ${{ steps.others.outputs.folders }}
           bases: ${{ steps.others.outputs.bases }}
+          since: ${{ steps.checks.outputs.only != 'true' && steps.started.outputs.commit || '' }}
           minutes: ${{ steps.checks.outputs.only == 'true' && '100' || '45' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 

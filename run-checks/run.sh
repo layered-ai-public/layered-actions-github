@@ -6,6 +6,8 @@ set -euo pipefail
 # As long as any one check has.
 CHECK_SECONDS=1200
 REPLY_LIMIT=4000
+# How a check's reply ends.
+RESULT_LINE='^[^[:alnum:]]*result:[^[:alnum:]]*(passed|needs a person)[^[:alnum:]]*$'
 
 deadline=$((SECONDS + MINUTES * 60))
 work="$RUNNER_TEMP/checks"
@@ -54,7 +56,7 @@ tree_of() {
   GIT_INDEX_FILE="$index" git -C "$1" write-tree
 }
 
-keep_place() {
+save_place() {
   heads=() branches=() trees=()
   for repository in "${repositories[@]}"; do
     heads+=("$(git -C "$repository" rev-parse HEAD)")
@@ -65,7 +67,7 @@ keep_place() {
 
 # Back on the commit and branch it was on, with whatever's changed since left
 # uncommitted: an agent may commit, though it's told not to.
-back_in_place() {
+restore_heads() {
   for i in "${!repositories[@]}"; do
     if [ -n "${branches[$i]}" ]; then
       git -C "${repositories[$i]}" symbolic-ref HEAD "${branches[$i]}"
@@ -74,8 +76,8 @@ back_in_place() {
   done
 }
 
-put_back() {
-  back_in_place
+discard_changes() {
+  restore_heads
   for i in "${!repositories[@]}"; do
     git -C "${repositories[$i]}" read-tree --reset -u "${trees[$i]}"
     git -C "${repositories[$i]}" clean -fdq
@@ -167,7 +169,7 @@ for ((n = 0; n < total; n++)); do
   else
     echo "::group::Check $((n + 1)) of $total: ${title//$'\n'/ }"
     jq -r "\"\(.about // \"\")\n\n\(.checks[$n].prompt)\"" "$CHECKS" > "$work/prompt.md"
-    keep_place
+    save_place
     status=0
     run_agent "$work/prompt.md" $((left < CHECK_SECONDS ? left : CHECK_SECONDS)) || status=$?
     if [ -s "$work/used.log" ]; then
@@ -175,18 +177,16 @@ for ((n = 0; n < total; n++)); do
     fi
 
     if [ "$status" -ne 0 ] || ! grep -q '[^[:space:]]' "$work/reply.md" 2>/dev/null; then
-      put_back
+      discard_changes
       if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then reply="It ran out of time."; else reply="The agent didn't finish it."; fi
       cat "$work/reply.md" 2>/dev/null || true
     else
       ran=true
-      back_in_place
+      restore_heads
       cat "$work/reply.md"
-      result=$(grep -iE '^[^[:alnum:]]*result:[^[:alnum:]]*(passed|needs a person)[^[:alnum:]]*$' "$work/reply.md" | tail -n 1 || true)
-      shopt -s nocasematch
-      [[ "$result" == *passed* ]] && passed=true
-      shopt -u nocasematch
-      reply=$(grep -viE '^[^[:alnum:]]*result:[^[:alnum:]]*(passed|needs a person)[^[:alnum:]]*$' "$work/reply.md" || true)
+      result=$(grep -iE "$RESULT_LINE" "$work/reply.md" | tail -n 1 || true)
+      if grep -qi passed <<<"$result"; then passed=true; fi
+      reply=$(grep -viE "$RESULT_LINE" "$work/reply.md" || true)
       if anything_changed; then
         changed=true
         tree=$(tree_of "$GITHUB_WORKSPACE")

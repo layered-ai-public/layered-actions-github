@@ -15,8 +15,7 @@ description: >
 # couldn't be run, holds back those after it. What a check changed before its
 # agent failed, or ran out of time, is put back.
 #
-# Three steps, so that the agents run in one that isn't given the token that
-# pushes. The agent has to be ready to run by its command: Codex's action sets
+# The agents run in a step that isn't given the token that pushes. The agent has to be ready to run by its command: Codex's action sets
 # it up and holds its key; Claude and opencode take theirs from the
 # environment this is run with.
 #
@@ -45,6 +44,10 @@ inputs:
     description: other-repositories' bases output.
     required: false
     default: ""
+  since:
+    description: The commit the work before them started from. They're only run if it changed something; empty runs them whatever.
+    required: false
+    default: ""
   codex-home:
     description: The folder Codex's action was set up in.
     required: false
@@ -59,9 +62,31 @@ inputs:
 runs:
   using: composite
   steps:
+    # Committed here, or left in the app's other repositories.
+    - name: Look for changes
+      id: look
+      shell: bash
+      env:
+        SINCE: ${{ inputs.since }}
+        BASES: ${{ inputs.bases }}
+      run: |
+        set -euo pipefail
+        needed=true
+        if [ -n "$SINCE" ] && [ "$(git rev-parse HEAD)" = "$SINCE" ]; then
+          needed=false
+          while read -r name base; do
+            [ -n "$name" ] || continue
+            folder="$(dirname "$GITHUB_WORKSPACE")/${name#*/}"
+            if [ -n "$(git -C "$folder" status --porcelain)" ] || [ "$(git -C "$folder" rev-parse HEAD)" != "$base" ]; then needed=true; fi
+          done <<<"$BASES"
+        fi
+        [ "$needed" = true ] || echo "Nothing was changed, so there's nothing to check."
+        echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
     # The change is told from the default branch, and the checkout has neither
     # it nor any history.
     - name: Fetch the history
+      if: steps.look.outputs.needed == 'true'
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
@@ -79,6 +104,7 @@ runs:
         git symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
 
     - name: Run the checks
+      if: steps.look.outputs.needed == 'true'
       id: run
       shell: bash
       env:
@@ -95,6 +121,7 @@ runs:
     # Whatever they found is said even when what they changed can't be pushed,
     # which then fails the run, so Layered doesn't take it for done.
     - name: Push what they changed, and say what they found
+      if: steps.look.outputs.needed == 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}

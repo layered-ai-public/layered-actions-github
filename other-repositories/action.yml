@@ -118,9 +118,9 @@ runs:
           fi
           # A build's branch comes with its history and the default branch, to
           # tell what's been changed there so far by.
-          depth=(--depth 1)
-          [ -z "$ref" ] || depth=(--branch "$ref")
-          if git -c http.extraheader="$auth" clone -q "${depth[@]}" "https://github.com/$full_name.git" "$folder"; then
+          clone_args=(--depth 1)
+          [ -z "$ref" ] || clone_args=(--branch "$ref")
+          if git -c http.extraheader="$auth" clone -q "${clone_args[@]}" "https://github.com/$full_name.git" "$folder"; then
             folders+=("$folder") repositories+=("$full_name") bases+=("$full_name $(git -C "$folder" rev-parse HEAD)")
             echo "Checked out $full_name${ref:+ at $ref} in ../$name"
           else

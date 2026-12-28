@@ -319,29 +319,11 @@ jobs:
           } > "$RUNNER_TEMP/reply.md"
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/reply.md"
 
-      # Whether it changed anything, for its checks to run on: committed here,
-      # or left in the app's other repositories.
-      - name: Look for changes
-        if: steps.checks.outputs.any == 'true' && steps.checks.outputs.only != 'true'
-        id: changes
-        env:
-          STARTED: ${{ steps.started.outputs.commit }}
-          BASES: ${{ steps.others.outputs.bases }}
-        run: |
-          made=false
-          [ "$(git rev-parse HEAD)" = "$STARTED" ] || made=true
-          while read -r name base; do
-            [ -n "$name" ] || continue
-            folder="$(dirname "$GITHUB_WORKSPACE")/${name#*/}"
-            if [ -n "$(git -C "$folder" status --porcelain)" ] || [ "$(git -C "$folder" rev-parse HEAD)" != "$base" ]; then made=true; fi
-          done <<<"$BASES"
-          echo "made=$made" >> "$GITHUB_OUTPUT"
-
       # Each in a session of its own (see run-checks/action.yml): after a
       # build, once it's pushed something, when whatever goes wrong with them
       # is no reason to fail the build; or by themselves.
       - name: Run the app's checks
-        if: steps.checks.outputs.any == 'true' && (steps.checks.outputs.only == 'true' || steps.changes.outputs.made == 'true')
+        if: steps.checks.outputs.any == 'true'
         continue-on-error: ${{ steps.checks.outputs.only != 'true' }}
         uses: layered-ai-public/layered-actions-github/run-checks@v1
         with:
@@ -350,6 +332,7 @@ jobs:
           model: ${{ steps.model.outputs.id }}
           folders: ${{ steps.others.outputs.folders }}
           bases: ${{ steps.others.outputs.bases }}
+          since: ${{ steps.checks.outputs.only != 'true' && steps.started.outputs.commit || '' }}
           codex-home: ${{ runner.temp }}/codex-home
           minutes: ${{ steps.checks.outputs.only == 'true' && '100' || '45' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
