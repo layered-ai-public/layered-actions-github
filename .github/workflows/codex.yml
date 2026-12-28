@@ -50,7 +50,10 @@ jobs:
     # https://github.com/openai/codex-action/issues/188. Move back to
     # ubuntu-latest once that's fixed.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The agent has an hour, and the app's checks after it, or by themselves,
+    # the rest (see run-checks/action.yml). Layered gives up on a run a little
+    # after this.
+    timeout-minutes: 120
     permissions:
       contents: write
       issues: write
@@ -109,6 +112,20 @@ jobs:
           ref: ${{ steps.base.outputs.branch && format('refs/heads/{0}', steps.base.outputs.branch) || '' }}
           fetch-depth: 1
           persist-credentials: false
+
+      # The app's checks the issue asks for, and the issue without them for
+      # Codex (see read-checks/action.yml): after what it asks for, or in
+      # place of it, when they're all there is to do.
+      - name: Read the checks
+        id: checks
+        uses: layered-ai-public/layered-actions-github/read-checks@v1
+        with:
+          body: ${{ github.event.issue.body }}
+
+      - name: Note where the work starts
+        if: steps.checks.outputs.any == 'true'
+        id: started
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # The app's other repositories, beside this checkout, for Codex to read and change,
       # and the files the task was given, in a folder of their own there.
@@ -177,6 +194,7 @@ jobs:
         run: bash .layered/setup
 
       - name: Start a branch
+        if: steps.checks.outputs.only != 'true'
         id: branch
         env:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -197,15 +215,26 @@ jobs:
           model=$(printf '%s\n' "$ISSUE_BODY" | sed -nE 's#^[[:space:]]*Model:[[:space:]]*"([A-Za-z0-9._/:-]+)"[[:space:]]*$#\1#p' | tail -n 1)
           echo "id=$model" >> "$GITHUB_OUTPUT"
 
+      # By themselves, the app's checks need Codex and its key's proxy ready,
+      # and nothing asked of it yet: with no prompt, the action does only that.
+      - name: Set Codex up
+        if: steps.checks.outputs.only == 'true'
+        uses: openai/codex-action@v1
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          codex-home: ${{ runner.temp }}/codex-home
+
       - name: Run Codex
+        if: steps.checks.outputs.only != 'true'
         id: codex
+        timeout-minutes: 60
         uses: openai/codex-action@v1
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           # Empty, as when the issue names none, is the action's own default.
           model: ${{ steps.model.outputs.id }}
           permission-profile: ${{ steps.others.outputs.folders != '' && 'layered' || ':workspace' }}
-          codex-home: ${{ steps.others.outputs.folders != '' && format('{0}/codex-home', runner.temp) || '' }}
+          codex-home: ${{ runner.temp }}/codex-home
           prompt: |
             You're working on issue #${{ github.event.issue.number }} in ${{ github.repository }}.
             Make the change it asks for, in this checkout and wherever else the issue says.
@@ -221,9 +250,10 @@ jobs:
             ----
             ${{ github.event.issue.title }}
 
-            ${{ github.event.issue.body }}
+            ${{ steps.checks.outputs.body }}
 
       - name: Push the change
+        if: steps.checks.outputs.only != 'true'
         id: push
         env:
           BRANCH: ${{ steps.branch.outputs.name }}
@@ -240,15 +270,6 @@ jobs:
           git commit -m "$ISSUE_TITLE" -m "Co-authored-by: Codex <codex@openai.com>"
           git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
-
-      # What the agent changed in the app's other repositories, for the
-      # publish job to push (see hand-over-changes/action.yml).
-      - name: Hand over the changes to the other repositories
-        if: github.event_name == 'issues' && steps.others.outputs.bases != ''
-        id: hand_over
-        uses: layered-ai-public/layered-actions-github/hand-over-changes@v1
-        with:
-          bases: ${{ steps.others.outputs.bases }}
 
       - name: Answer on the issue
         if: always() && steps.codex.outcome != 'skipped'
@@ -295,8 +316,35 @@ jobs:
             if [ -n "$usage" ]; then
               echo "<!-- layered-usage $usage -->"
             fi
-          } > reply.md
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file reply.md
+          } > "$RUNNER_TEMP/reply.md"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/reply.md"
+
+      # Each in a session of its own (see run-checks/action.yml): after a
+      # build, once it's pushed something, when whatever goes wrong with them
+      # is no reason to fail the build; or by themselves.
+      - name: Run the app's checks
+        if: steps.checks.outputs.any == 'true'
+        continue-on-error: ${{ steps.checks.outputs.only != 'true' }}
+        uses: layered-ai-public/layered-actions-github/run-checks@v1
+        with:
+          asked: ${{ steps.checks.outputs.asked }}
+          agent: codex
+          model: ${{ steps.model.outputs.id }}
+          folders: ${{ steps.others.outputs.folders }}
+          bases: ${{ steps.others.outputs.bases }}
+          since: ${{ steps.checks.outputs.only != 'true' && steps.started.outputs.commit || '' }}
+          codex-home: ${{ runner.temp }}/codex-home
+          minutes: ${{ steps.checks.outputs.only == 'true' && '100' || '45' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # What the agent changed in the app's other repositories, for the
+      # publish job to push (see hand-over-changes/action.yml).
+      - name: Hand over the changes to the other repositories
+        if: github.event_name == 'issues' && steps.others.outputs.bases != ''
+        id: hand_over
+        uses: layered-ai-public/layered-actions-github/hand-over-changes@v1
+        with:
+          bases: ${{ steps.others.outputs.bases }}
 
   # Pushes them, in a job of its own (see publish.yml).
   publish:

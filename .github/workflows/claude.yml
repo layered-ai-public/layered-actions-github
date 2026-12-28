@@ -62,7 +62,10 @@ jobs:
       (github.event_name == 'issues' && (contains(github.event.issue.body, '/layered-claude') || contains(github.event.issue.title, '/layered-claude'))) ||
       (github.event_name == 'pull_request' && (contains(github.event.pull_request.body, '/layered-claude') || contains(github.event.pull_request.title, '/layered-claude')))
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The agent has an hour, and the app's checks after it, or by themselves,
+    # the rest (see run-checks/action.yml). Layered gives up on a run a little
+    # after this.
+    timeout-minutes: 120
     permissions:
       contents: write
       pull-requests: write
@@ -122,6 +125,20 @@ jobs:
         with:
           ref: ${{ steps.base.outputs.branch && format('refs/heads/{0}', steps.base.outputs.branch) || '' }}
           fetch-depth: 1
+
+      # The app's checks the issue asks for (see read-checks/action.yml): after
+      # what it asks for, or in place of it, when they're all there is to do.
+      - name: Read the checks
+        if: github.event_name == 'issues'
+        id: checks
+        uses: layered-ai-public/layered-actions-github/read-checks@v1
+        with:
+          body: ${{ github.event.issue.body }}
+
+      - name: Note where the work starts
+        if: steps.checks.outputs.any == 'true'
+        id: started
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # The app's other repositories, beside this checkout, for Claude to read,
       # and the files the task was given, in a folder of their own there.
@@ -201,7 +218,9 @@ jobs:
           echo "id=$model" >> "$GITHUB_OUTPUT"
 
       - uses: anthropics/claude-code-action@v1
+        if: steps.checks.outputs.only != 'true'
         id: claude
+        timeout-minutes: 60
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -252,6 +271,31 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/issues/comments/${comment}" --jq .body > "$RUNNER_TEMP/comment.md"
           printf '\n\n<!-- layered-usage %s -->\n' "$usage" >> "$RUNNER_TEMP/comment.md"
           gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${comment}" -F "body=@$RUNNER_TEMP/comment.md" > /dev/null
+
+      # The action leaves Claude Code installed when it's run before them.
+      - name: Install Claude Code
+        if: steps.checks.outputs.only == 'true'
+        run: npm install --global @anthropic-ai/claude-code
+
+      # Each in a session of its own (see run-checks/action.yml): after a
+      # build, once it's pushed something, when whatever goes wrong with them
+      # is no reason to fail the build; or by themselves.
+      - name: Run the app's checks
+        if: steps.checks.outputs.any == 'true'
+        continue-on-error: ${{ steps.checks.outputs.only != 'true' }}
+        uses: layered-ai-public/layered-actions-github/run-checks@v1
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        with:
+          asked: ${{ steps.checks.outputs.asked }}
+          agent: claude
+          model: ${{ steps.model.outputs.id }}
+          folders: ${{ steps.others.outputs.folders }}
+          bases: ${{ steps.others.outputs.bases }}
+          since: ${{ steps.checks.outputs.only != 'true' && steps.started.outputs.commit || '' }}
+          minutes: ${{ steps.checks.outputs.only == 'true' && '100' || '45' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # What the agent changed in the app's other repositories, for the
       # publish job to push (see hand-over-changes/action.yml).
