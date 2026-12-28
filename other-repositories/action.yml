@@ -186,7 +186,10 @@ runs:
           # A file a line, read from a file, as bash reads a long line from a
           # pipe very slowly.
           skill_files=$(mktemp)
-          jq -r '.skills[] | .name as $name | .files[] | [$name, .path, .executable, .content] | @tsv' <<<"$answer" > "$skill_files"
+          if ! jq -r '.skills[] | .name as $name | .files[] | [$name, .path, .executable == true, .content] | @tsv' <<<"$answer" > "$skill_files"; then
+            echo "::error::Couldn't read the app's skills in Layered's answer."
+            exit 1
+          fi
           while IFS=$'\t' read -r name path executable content; do
             if [[ ! "$name" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ || ! "$path" =~ $skill_path || "/$path/" == */../* || "/$path/" == */./* ]]; then
               echo "::error::Couldn't add one of the app's skills: $name/$path isn't a name a skill's file can have."
