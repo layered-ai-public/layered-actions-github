@@ -185,11 +185,11 @@ runs:
           skill_path='^[A-Za-z0-9_. +@()-]+(/[A-Za-z0-9_. +@()-]+)*$'
           # A file a line, read from a file, as bash reads a long line from a
           # pipe very slowly.
-          files=$(mktemp)
-          jq -r '.skills[] | .name as $name | .files[] | [$name, .path, .executable, .content] | @tsv' <<<"$answer" > "$files"
+          skill_files=$(mktemp)
+          jq -r '.skills[] | .name as $name | .files[] | [$name, .path, .executable, .content] | @tsv' <<<"$answer" > "$skill_files"
           while IFS=$'\t' read -r name path executable content; do
             if [[ ! "$name" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ || ! "$path" =~ $skill_path || "/$path/" == */../* || "/$path/" == */./* ]]; then
-              echo "::error::Couldn't add one of the app's skills, $name: $path isn't a name its file can have."
+              echo "::error::Couldn't add one of the app's skills: $name/$path isn't a name a skill's file can have."
               exit 1
             fi
             to="$folder/.claude/skills/$name/$path"
@@ -198,16 +198,13 @@ runs:
               exit 1
             fi
             if [ "$executable" = true ]; then chmod +x "$to"; fi
-          done < "$files"
-          rm -f "$files"
-          for skill in "$folder/.claude/skills/"*; do
-            name=$(basename "$skill")
-            if ! { rm -rf "$HOME/.agents/skills/$name" && cp -R "$skill" "$HOME/.agents/skills/$name"; }; then
-              echo "::error::Couldn't add the skill $name for Codex and opencode."
-              exit 1
-            fi
-            echo "Added the skill $name"
-          done
+          done < "$skill_files"
+          rm -f "$skill_files"
+          if ! cp -R "$folder/.claude/skills/." "$HOME/.agents/skills/"; then
+            echo "::error::Couldn't add the app's skills for Codex and opencode."
+            exit 1
+          fi
+          jq -r '.skills[] | "Added the skill \(.name)"' <<<"$answer"
           folders+=("$folder")
         fi
 
