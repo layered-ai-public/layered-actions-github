@@ -1,8 +1,8 @@
 name: Other repositories
 description: >
-  Checks out the app's other repositories beside this one, and fetches the
-  files the issue was given, for a coding agent to read as it works on an
-  issue Layered opened.
+  Checks out the app's other repositories beside this one, fetches the files
+  the issue was given, and puts the app's skills where its coding agent looks
+  for them, as it works on an issue Layered opened.
 
 # Layered says which repositories, and gives a token that reads only them, in
 # answer to GitHub's identity token for this job, which names the workflow run:
@@ -30,6 +30,14 @@ description: >
 # does fail the run, by name: the issue asks for work from it, and an agent
 # without it would guess.
 #
+# The app's skills come whole in Layered's answer, and are written twice, as
+# the agents look in different places: beside the checkout, in
+# ../<skills folder>/.claude/skills, for Claude, which reads all of a skill
+# from a folder it's given with --add-dir but is refused some of it from the
+# home folder; and in ~/.agents/skills, for Codex and opencode. Neither is in
+# the checkout, so none is committed. A skill that can't be written fails the
+# run, as a file does.
+#
 # The job needs the id-token: write permission, which the app's own workflow
 # has to grant too.
 
@@ -41,7 +49,7 @@ inputs:
 
 outputs:
   folders:
-    description: "Each repository's folder, and the files' if there are any, an absolute path, one to a line. Empty when there are none."
+    description: "Each repository's folder, and the files' and the skills' if there are any, an absolute path, one to a line. Empty when there are none."
     value: ${{ steps.clone.outputs.folders }}
   repositories:
     description: "Each repository's owner/name, one to a line."
@@ -53,7 +61,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Check out the app's other repositories, and fetch its files
+    - name: Check out the app's other repositories, and fetch its files and skills
       id: clone
       shell: bash
       env:
@@ -156,6 +164,50 @@ runs:
             fi
             echo "Fetched $name into ../$files_folder"
           done < <(jq -c '.files[]' <<<"$answer")
+          folders+=("$folder")
+        fi
+
+        # The app's skills, each a folder of files. A skill's name and each
+        # part of a file's path are plain names, so none climbs out of its
+        # folder.
+        if [ "$(jq '.skills // [] | length' <<<"$answer")" != 0 ]; then
+          skills_folder=$(jq -r '.skills_folder // empty' <<<"$answer")
+          if [[ ! "$skills_folder" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]]; then
+            echo "::error::Layered named no folder for the app's skills that can be one here."
+            exit 1
+          fi
+          folder="$parent/$skills_folder"
+          if [ -e "$folder" ]; then
+            echo "::error::The app's skills go in ../$skills_folder, which one of its repositories is checked out in. Rename the repository."
+            exit 1
+          fi
+          mkdir -p "$folder/.claude/skills" "$HOME/.agents/skills"
+          skill_path='^[A-Za-z0-9_. +@()-]+(/[A-Za-z0-9_. +@()-]+)*$'
+          # A file a line, read from a file, as bash reads a long line from a
+          # pipe very slowly.
+          files=$(mktemp)
+          jq -r '.skills[] | .name as $name | .files[] | [$name, .path, .executable, .content] | @tsv' <<<"$answer" > "$files"
+          while IFS=$'\t' read -r name path executable content; do
+            if [[ ! "$name" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ || ! "$path" =~ $skill_path || "/$path/" == */../* || "/$path/" == */./* ]]; then
+              echo "::error::Couldn't add one of the app's skills, $name: $path isn't a name its file can have."
+              exit 1
+            fi
+            to="$folder/.claude/skills/$name/$path"
+            if ! { mkdir -p "$(dirname "$to")" && base64 -d <<<"$content" > "$to"; }; then
+              echo "::error::Couldn't write $path, in the skill $name."
+              exit 1
+            fi
+            if [ "$executable" = true ]; then chmod +x "$to"; fi
+          done < "$files"
+          rm -f "$files"
+          for skill in "$folder/.claude/skills/"*; do
+            name=$(basename "$skill")
+            if ! { rm -rf "$HOME/.agents/skills/$name" && cp -R "$skill" "$HOME/.agents/skills/$name"; }; then
+              echo "::error::Couldn't add the skill $name for Codex and opencode."
+              exit 1
+            fi
+            echo "Added the skill $name"
+          done
           folders+=("$folder")
         fi
 
