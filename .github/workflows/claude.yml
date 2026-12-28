@@ -239,8 +239,13 @@ jobs:
           # including a pipe into tail, and it guarded nothing: bundle exec and
           # bin/rails runner already run any code. What keeps this safe is that
           # the action only answers people with write access to the repository.
+          #
+          # The action asks Claude to keep a checklist in its comment as it
+          # goes, which Layered shows while it works, but left to that alone
+          # it wrote one only as it finished.
           claude_args: |
             --allowedTools "Bash"
+            --append-system-prompt "Someone is watching your GitHub comment while you work. Before you read any files, load mcp__github_comment__update_claude_comment and use it to write your steps in the comment as a checklist (- [ ] for each). As soon as a step is done, update the comment to tick it off (- [x]) before you start the next: never leave several to tick at the end. Your last update is still your reply, written as the request asks."
             ${{ steps.add_dirs.outputs.args }}
             ${{ steps.model.outputs.id && format('--model {0}', steps.model.outputs.id) || '' }}
 
