@@ -56,7 +56,7 @@ tree_of() {
   local index="$work/index"
   rm -f "$index"
   GIT_INDEX_FILE="$index" git -C "$1" read-tree HEAD
-  GIT_INDEX_FILE="$index" git -C "$1" add -A -- . ':(exclude).github/workflows'
+  GIT_INDEX_FILE="$index" git -C "$1" add -A -- . ':(exclude).github/workflows' || return
   GIT_INDEX_FILE="$index" git -C "$1" write-tree
 }
 
@@ -101,8 +101,31 @@ save_place() {
   for repository in "${repositories[@]}"; do
     heads+=("$(git -C "$repository" rev-parse HEAD)")
     branches+=("$(git -C "$repository" symbolic-ref -q HEAD || true)")
-    trees+=("$(tree_of "$repository")")
+    tree=$(tree_of "$repository")
+    trees+=("$tree")
     workflows+=("$(workflows_of "$repository")")
+  done
+}
+
+# Back on the branch it was on, if it's left on one that hasn't that one's
+# work, such as the default to compare with: otherwise the difference between
+# them would be taken for what it changed. False when it can't be, or that
+# work has gone from its own branch too.
+return_to_branches() {
+  local place
+  for i in "${!repositories[@]}"; do
+    has_its_work "$i" && continue
+    place=${branches[$i]#refs/heads/}
+    git -C "${repositories[$i]}" checkout -q "${place:-${heads[$i]}}" -- 2>&1 && has_its_work "$i" || return 1
+  done
+}
+
+has_its_work() { git -C "${repositories[$1]}" merge-base --is-ancestor "${heads[$1]}" HEAD 2>/dev/null; }
+
+# Whether all it left can be read, to be kept.
+all_readable() {
+  for repository in "${repositories[@]}"; do
+    tree_of "$repository" > /dev/null || return 1
   done
 }
 
@@ -121,11 +144,12 @@ restore_heads() {
 discard_changes() {
   restore_heads
   for i in "${!repositories[@]}"; do
-    # From an index with everything there now, so nothing's in the way.
-    git -C "${repositories[$i]}" read-tree "$(tree_of "${repositories[$i]}")"
+    # Everything untracked first, so nothing's in the way.
+    git -C "${repositories[$i]}" clean -ffdq
     git -C "${repositories[$i]}" read-tree --reset -u "${trees[$i]}"
     git -C "${repositories[$i]}" checkout-index -q -f -a
-    git -C "${repositories[$i]}" clean -fdq
+    # And what it had ignored, now its .gitignore is back.
+    git -C "${repositories[$i]}" clean -ffdq
   done
   restore_workflows || true
 }
@@ -233,6 +257,10 @@ for ((n = 0; n < total; n++)); do
       discard_changes
       if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then reply="It ran out of time."; else reply="The agent didn't finish it."; fi
       cat "$work/reply.md" 2>/dev/null || true
+    elif ! return_to_branches || ! all_readable; then
+      discard_changes
+      reply="What it left couldn't be kept, so that was put back."
+      cat "$work/reply.md"
     else
       ran=true
       restore_heads
