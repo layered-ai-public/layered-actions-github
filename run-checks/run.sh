@@ -5,9 +5,10 @@ set -euo pipefail
 
 # As long as any one check has.
 CHECK_SECONDS=1200
-REPLY_LIMIT=4000
+# In bytes, so that eight fit in a comment, each there twice.
+REPLY_BYTES=3000
 # How a check's reply ends.
-RESULT_LINE='^[^[:alnum:]]*result:[^[:alnum:]]*(passed|needs a person)[^[:alnum:]]*$'
+RESULT_LINE='^[^[:alnum:]]*result[^[:alnum:]]+(passed|needs a person)[^[:alnum:]]*$'
 
 deadline=$((SECONDS + MINUTES * 60))
 work="$RUNNER_TEMP/checks"
@@ -56,6 +57,18 @@ tree_of() {
   GIT_INDEX_FILE="$index" git -C "$1" write-tree
 }
 
+# This repository's last commit with what's changed since save_place, and not
+# what was changed before it, such as by the app's setup.
+tree_with_changes() {
+  local index="$work/index" now
+  now=$(tree_of "$GITHUB_WORKSPACE")
+  rm -f "$index"
+  GIT_INDEX_FILE="$index" git read-tree HEAD
+  git diff-tree -r --no-renames "${trees[0]}" "$now" | sed -E 's/^:[0-7]+ ([0-7]+) [0-9a-f]+ ([0-9a-f]+) [A-Z]/\1 \2/' |
+    GIT_INDEX_FILE="$index" git update-index --index-info
+  GIT_INDEX_FILE="$index" git write-tree
+}
+
 save_place() {
   heads=() branches=() trees=()
   for repository in "${repositories[@]}"; do
@@ -72,14 +85,18 @@ restore_heads() {
     if [ -n "${branches[$i]}" ]; then
       git -C "${repositories[$i]}" symbolic-ref HEAD "${branches[$i]}"
     fi
-    git -C "${repositories[$i]}" reset -q --soft "${heads[$i]}"
+    # Mixed, which a merge it left unfinished doesn't refuse.
+    git -C "${repositories[$i]}" reset -q --mixed "${heads[$i]}"
   done
 }
 
 discard_changes() {
   restore_heads
   for i in "${!repositories[@]}"; do
+    # From an index with everything there now, so nothing's in the way.
+    git -C "${repositories[$i]}" read-tree "$(tree_of "${repositories[$i]}")"
     git -C "${repositories[$i]}" read-tree --reset -u "${trees[$i]}"
+    git -C "${repositories[$i]}" checkout-index -q -f -a
     git -C "${repositories[$i]}" clean -fdq
   done
 }
@@ -159,6 +176,7 @@ held_by=""
 for ((n = 0; n < total; n++)); do
   title=$(jq -r ".checks[$n].title" "$CHECKS")
   blocking=$(jq -r ".checks[$n].blocking == true" "$CHECKS")
+  skill=$(jq -r ".checks[$n].skill // empty" "$CHECKS")
   ran=false passed=false changed=false reply=""
   left=$((deadline - SECONDS))
 
@@ -166,6 +184,9 @@ for ((n = 0; n < total; n++)); do
     reply="Held back by $held_by."
   elif [ "$left" -lt 60 ]; then
     reply="There was no time left to run it."
+  # Without it the agent would make up what the skill says.
+  elif [ -n "$skill" ] && [ ! -f "$HOME/.agents/skills/$skill/SKILL.md" ]; then
+    reply="Its skill, $skill, wasn't given to this run."
   else
     echo "::group::Check $((n + 1)) of $total: ${title//$'\n'/ }"
     jq -r "\"\(.about // \"\")\n\n\(.checks[$n].prompt)\"" "$CHECKS" > "$work/prompt.md"
@@ -184,12 +205,13 @@ for ((n = 0; n < total; n++)); do
       ran=true
       restore_heads
       cat "$work/reply.md"
-      result=$(grep -iE "$RESULT_LINE" "$work/reply.md" | tail -n 1 || true)
+      result=$(grep '[^[:space:]]' "$work/reply.md" | tail -n 1 | grep -iE "$RESULT_LINE" || true)
       if grep -qi passed <<<"$result"; then passed=true; fi
-      reply=$(grep -viE "$RESULT_LINE" "$work/reply.md" || true)
+      # The end of a long one, where it says what's left.
+      reply=$(grep -viE "$RESULT_LINE" "$work/reply.md" | tail -c "$REPLY_BYTES" | iconv -c -f utf-8 -t utf-8 || true)
       if anything_changed; then
         changed=true
-        tree=$(tree_of "$GITHUB_WORKSPACE")
+        tree=$(tree_with_changes)
         if [ "$tree" != "$(git rev-parse 'HEAD^{tree}')" ]; then
           commit=$(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit-tree "$tree" -p HEAD -m "Check: $title")
@@ -203,13 +225,14 @@ for ((n = 0; n < total; n++)); do
 
   echo "$title: ran $ran, passed $passed, changed $changed"
   if [ "$blocking" = true ] && [ "$passed" = false ] && [ -z "$held_by" ]; then held_by="$title"; fi
-  jq -c --arg title "$title" --arg reply "$reply" --argjson limit "$REPLY_LIMIT" \
+  jq -c --arg title "$title" --arg reply "$reply" \
     --argjson ran "$ran" --argjson passed "$passed" --argjson changed "$changed" \
-    '. + [{title: $title, ran: $ran, passed: $passed, changed: $changed, reply: ($reply | gsub("^\\s+|\\s+$"; "") | .[:$limit])}]' \
+    '. + [{title: $title, ran: $ran, passed: $passed, changed: $changed, reply: ($reply | gsub("^\\s+|\\s+$"; ""))}]' \
     "$work/found.json" > "$work/found.next" && mv "$work/found.next" "$work/found.json"
 done
 
-jq -c --argjson commits "$commits" '{commits: $commits, results: .}' "$work/found.json" > "$results"
+jq -c --argjson commits "$commits" --arg name "$GITHUB_REPOSITORY" --arg left "$(git rev-parse HEAD)" \
+  '{commits: $commits, left: {($name): $left}, results: .}' "$work/found.json" > "$results"
 # Added up, with no cost where none of them gave one.
 jq -c 'select(length > 0) | reduce .[] as $one ({}; reduce ($one | to_entries[] | select(.value != null)) as $entry (.; .[$entry.key] += $entry.value))' \
   "$work/used.json" > "$usage"

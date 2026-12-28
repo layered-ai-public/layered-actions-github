@@ -12,7 +12,8 @@ description: >
 #
 # A check ends its reply with "Result: passed" or "Result: needs a person".
 # Without either it needs a person. A blocking one that doesn't pass, or that
-# couldn't be run, holds back those after it. What a check changed before its
+# couldn't be run, such as when the skill it names isn't here (see
+# other-repositories), holds back those after it. What a check changed before its
 # agent failed, or ran out of time, is put back.
 #
 # The agents run in a step that isn't given the token that pushes. The agent has to be ready to run by its command: Codex's action sets
@@ -23,6 +24,7 @@ description: >
 # the agents used, and the results, as JSON in base64:
 #   <!-- layered-check-results ... -->
 #   {"commits": {"owner/name": "<the commit it was at before the first>"},
+#    "left": {"owner/name": "<the commit they left this repository at>"},
 #    "results": [{"title", "ran", "passed", "changed", "reply"}]}
 
 inputs:
@@ -102,6 +104,21 @@ runs:
           fetch -q --no-tags "${shallow[@]}" "https://github.com/$GITHUB_REPOSITORY.git" \
           "+refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
         git symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
+
+    # The checkout, and Claude's action, may each have left this repository
+    # able to push.
+    - name: Take away what can push
+      if: steps.look.outputs.needed == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        git remote set-url origin "https://github.com/$GITHUB_REPOSITORY.git"
+        git config --local --unset-all http.https://github.com/.extraheader || true
+        git config --local --get-regexp '^includeif\..*\.path$' | while read -r key path; do
+          case "$path" in
+            *git-credentials-*) git config --local --unset-all "$key" || true; rm -f "$path" ;;
+          esac
+        done || true
 
     - name: Run the checks
       if: steps.look.outputs.needed == 'true'
