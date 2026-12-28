@@ -128,7 +128,10 @@ jobs:
       (github.event_name == 'issues' && (contains(github.event.issue.body, '/layered-opencode') || contains(github.event.issue.title, '/layered-opencode'))) ||
       (github.event_name == 'pull_request' && (contains(github.event.pull_request.body, '/layered-opencode') || contains(github.event.pull_request.title, '/layered-opencode')))
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The agent has an hour, and the app's checks after it, or by themselves,
+    # the rest (see run-checks/action.yml). Layered gives up on a run a little
+    # after this.
+    timeout-minutes: 120
     permissions:
       contents: write
       pull-requests: write
@@ -202,6 +205,21 @@ jobs:
           ref: ${{ steps.base.outputs.branch && format('refs/heads/{0}', steps.base.outputs.branch) || '' }}
           fetch-depth: 1
           persist-credentials: ${{ github.event_name != 'issues' }}
+
+      # The app's checks the issue asks for, and the issue without them for
+      # opencode (see read-checks/action.yml): after what it asks for, or in
+      # place of it, when they're all there is to do.
+      - name: Read the checks
+        if: github.event_name == 'issues'
+        id: checks
+        uses: layered-ai-public/layered-actions-github/read-checks@v1
+        with:
+          body: ${{ github.event.issue.body }}
+
+      - name: Note where the work starts
+        if: steps.checks.outputs.any == 'true'
+        id: started
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # The files the task was given, in a folder of their own beside this
       # checkout, and the app's other repositories there too, for opencode to
@@ -284,7 +302,7 @@ jobs:
       # push it and answer.
 
       - name: Start a branch
-        if: github.event_name == 'issues'
+        if: github.event_name == 'issues' && steps.checks.outputs.only != 'true'
         id: branch
         env:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -298,30 +316,11 @@ jobs:
         run: npm install --global opencode-ai
 
       # It runs unattended, so it's allowed to edit and run commands without
-      # asking. Its reply goes in a file it's told of, which is taken out of
-      # the checkout before anything's committed; with no file, what it said
-      # is the reply. The issue goes in by
-      # environment, never into the script.
-      - name: Run opencode
+      # asking.
+      - name: Say what opencode may do
         if: github.event_name == 'issues'
-        id: opencode
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.OPENCODE_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENCODE_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENCODE_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
-          TOGETHER_API_KEY: ${{ secrets.OPENCODE_TOGETHER_API_KEY || secrets.TOGETHER_API_KEY }}
-          FIREWORKS_API_KEY: ${{ secrets.OPENCODE_FIREWORKS_API_KEY || secrets.FIREWORKS_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.OPENCODE_GROQ_API_KEY || secrets.GROQ_API_KEY }}
-          CEREBRAS_API_KEY: ${{ secrets.OPENCODE_CEREBRAS_API_KEY || secrets.CEREBRAS_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.OPENCODE_GEMINI_API_KEY || secrets.GEMINI_API_KEY }}
-          XAI_API_KEY: ${{ secrets.OPENCODE_XAI_API_KEY || secrets.XAI_API_KEY }}
-          MISTRAL_API_KEY: ${{ secrets.OPENCODE_MISTRAL_API_KEY || secrets.MISTRAL_API_KEY }}
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          MODEL: ${{ steps.model.outputs.id }}
           FOLDERS: ${{ steps.others.outputs.folders }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          ISSUE_TITLE: ${{ github.event.issue.title }}
-          ISSUE_BODY: ${{ github.event.issue.body }}
         run: |
           # Outside this checkout, opencode asks first, and with no one to
           # answer it refuses: the app's other repositories are allowed, and
@@ -336,6 +335,31 @@ jobs:
                    | if . == {} then . else . + {"\($parent)/*": "allow"} end)}}
             | if .permission.external_directory == {} then del(.permission.external_directory) else . end' > "$config"
 
+      # Its reply goes in a file it's told of, which is taken out of the
+      # checkout before anything's committed; with no file, what it said is the
+      # reply. The issue goes in by environment, never into the script.
+      - name: Run opencode
+        if: github.event_name == 'issues' && steps.checks.outputs.only != 'true'
+        id: opencode
+        timeout-minutes: 60
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.OPENCODE_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENCODE_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENCODE_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
+          TOGETHER_API_KEY: ${{ secrets.OPENCODE_TOGETHER_API_KEY || secrets.TOGETHER_API_KEY }}
+          FIREWORKS_API_KEY: ${{ secrets.OPENCODE_FIREWORKS_API_KEY || secrets.FIREWORKS_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.OPENCODE_GROQ_API_KEY || secrets.GROQ_API_KEY }}
+          CEREBRAS_API_KEY: ${{ secrets.OPENCODE_CEREBRAS_API_KEY || secrets.CEREBRAS_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.OPENCODE_GEMINI_API_KEY || secrets.GEMINI_API_KEY }}
+          XAI_API_KEY: ${{ secrets.OPENCODE_XAI_API_KEY || secrets.XAI_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.OPENCODE_MISTRAL_API_KEY || secrets.MISTRAL_API_KEY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          MODEL: ${{ steps.model.outputs.id }}
+          OPENCODE_CONFIG: ${{ runner.temp }}/opencode.json
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ steps.checks.outputs.body }}
+        run: |
           prompt="$RUNNER_TEMP/prompt.md"
           cat > "$prompt" <<PROMPT
           You're working on issue #${ISSUE_NUMBER} in ${GITHUB_REPOSITORY}.
@@ -359,7 +383,7 @@ jobs:
           # What it says is kept too: asked only to plan or answer, it can
           # say its reply and write no file.
           said="$RUNNER_TEMP/said.md"
-          OPENCODE_CONFIG="$config" opencode run --model "$MODEL" "$(cat "$prompt")" | tee "$said"
+          opencode run --model "$MODEL" "$(cat "$prompt")" | tee "$said"
           status=${PIPESTATUS[0]}
           if [ -f opencode-reply.md ]; then
             mv opencode-reply.md "$RUNNER_TEMP/reply.md"
@@ -369,7 +393,7 @@ jobs:
           exit $status
 
       - name: Push the change
-        if: github.event_name == 'issues'
+        if: github.event_name == 'issues' && steps.checks.outputs.only != 'true'
         id: push
         env:
           BRANCH: ${{ steps.branch.outputs.name }}
@@ -384,15 +408,6 @@ jobs:
           git commit -m "$ISSUE_TITLE"
           git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
-
-      # What the agent changed in the app's other repositories, for the
-      # publish job to push (see hand-over-changes/action.yml).
-      - name: Hand over the changes to the other repositories
-        if: github.event_name == 'issues' && steps.others.outputs.bases != ''
-        id: hand_over
-        uses: layered-ai-public/layered-actions-github/hand-over-changes@v1
-        with:
-          bases: ${{ steps.others.outputs.bases }}
 
       - name: Answer on the issue
         if: always() && github.event_name == 'issues' && steps.opencode.outcome != 'skipped'
@@ -446,6 +461,62 @@ jobs:
             fi
           } > "$RUNNER_TEMP/answer.md"
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/answer.md"
+
+      # Whether it changed anything, for its checks to run on: committed here,
+      # or left in the app's other repositories.
+      - name: Look for changes
+        if: steps.checks.outputs.any == 'true' && steps.checks.outputs.only != 'true'
+        id: changes
+        env:
+          STARTED: ${{ steps.started.outputs.commit }}
+          BASES: ${{ steps.others.outputs.bases }}
+        run: |
+          made=false
+          [ "$(git rev-parse HEAD)" = "$STARTED" ] || made=true
+          while read -r name base; do
+            [ -n "$name" ] || continue
+            folder="$(dirname "$GITHUB_WORKSPACE")/${name#*/}"
+            if [ -n "$(git -C "$folder" status --porcelain)" ] || [ "$(git -C "$folder" rev-parse HEAD)" != "$base" ]; then made=true; fi
+          done <<<"$BASES"
+          echo "made=$made" >> "$GITHUB_OUTPUT"
+
+      # Each in a session of its own (see run-checks/action.yml): after a
+      # build, once it's pushed something, when whatever goes wrong with them
+      # is no reason to fail the build; or by themselves.
+      - name: Run the app's checks
+        if: steps.checks.outputs.any == 'true' && (steps.checks.outputs.only == 'true' || steps.changes.outputs.made == 'true')
+        continue-on-error: ${{ steps.checks.outputs.only != 'true' }}
+        uses: layered-ai-public/layered-actions-github/run-checks@v1
+        env:
+          OPENCODE_CONFIG: ${{ runner.temp }}/opencode.json
+          ANTHROPIC_API_KEY: ${{ secrets.OPENCODE_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENCODE_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENCODE_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
+          TOGETHER_API_KEY: ${{ secrets.OPENCODE_TOGETHER_API_KEY || secrets.TOGETHER_API_KEY }}
+          FIREWORKS_API_KEY: ${{ secrets.OPENCODE_FIREWORKS_API_KEY || secrets.FIREWORKS_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.OPENCODE_GROQ_API_KEY || secrets.GROQ_API_KEY }}
+          CEREBRAS_API_KEY: ${{ secrets.OPENCODE_CEREBRAS_API_KEY || secrets.CEREBRAS_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.OPENCODE_GEMINI_API_KEY || secrets.GEMINI_API_KEY }}
+          XAI_API_KEY: ${{ secrets.OPENCODE_XAI_API_KEY || secrets.XAI_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.OPENCODE_MISTRAL_API_KEY || secrets.MISTRAL_API_KEY }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        with:
+          file: ${{ steps.checks.outputs.file }}
+          agent: opencode
+          model: ${{ steps.model.outputs.id }}
+          folders: ${{ steps.others.outputs.folders }}
+          bases: ${{ steps.others.outputs.bases }}
+          minutes: ${{ steps.checks.outputs.only == 'true' && '100' || '45' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # What the agent changed in the app's other repositories, for the
+      # publish job to push (see hand-over-changes/action.yml).
+      - name: Hand over the changes to the other repositories
+        if: github.event_name == 'issues' && steps.others.outputs.bases != ''
+        id: hand_over
+        uses: layered-ai-public/layered-actions-github/hand-over-changes@v1
+        with:
+          bases: ${{ steps.others.outputs.bases }}
 
       # On a pull request: opencode's GitHub action answers in the thread, and
       # pushes to the pull request's branch.

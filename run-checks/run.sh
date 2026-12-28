@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# Runs the checks, and leaves what they found in $RUNNER_TEMP/check-results.json
+# and what they used in check-usage.json, for report.sh. See action.yml.
+set -euo pipefail
+
+# As long as any one check has.
+CHECK_SECONDS=1200
+REPLY_LIMIT=4000
+
+deadline=$((SECONDS + MINUTES * 60))
+work="$RUNNER_TEMP/checks"
+results="$RUNNER_TEMP/check-results.json"
+usage="$RUNNER_TEMP/check-usage.json"
+mkdir -p "$work"
+echo '[]' > "$work/found.json"
+echo '[]' > "$work/used.json"
+
+# This repository first, then the app's others, beside it.
+repositories=("$GITHUB_WORKSPACE")
+names=("$GITHUB_REPOSITORY")
+while read -r name _; do
+  [ -n "$name" ] || continue
+  repositories+=("$(dirname "$GITHUB_WORKSPACE")/${name#*/}")
+  names+=("$name")
+done <<<"${BASES:-}"
+
+folders=()
+while read -r folder; do
+  [[ "$folder" == /* ]] && folders+=("$folder")
+done <<<"${FOLDERS:-}"
+
+# Not on a branch for this issue already, as after a build, one is started.
+branch=$(git branch --show-current)
+if [[ "$branch" != "layered/$AGENT/issue-$ISSUE_NUMBER-"* ]]; then
+  branch="layered/$AGENT/issue-$ISSUE_NUMBER-$(date -u +%Y%m%d-%H%M)"
+  git checkout -q -b "$branch"
+fi
+
+# What the work before them left here and never committed isn't a check's to.
+git -c core.quotepath=off ls-files --others --exclude-standard | sed -E 's/[][*?\\!#]/\\&/g; s#^#/#' >> "$(git rev-parse --git-path info/exclude)"
+
+commits='{}'
+for i in "${!repositories[@]}"; do
+  commits=$(jq -c --arg name "${names[$i]}" --arg sha "$(git -C "${repositories[$i]}" rev-parse HEAD)" '. + {($name): $sha}' <<<"$commits")
+done
+
+# What a repository holds, committed or not, as a git tree. Its workflows are
+# left as committed: the token that pushes can't change them.
+tree_of() {
+  local index="$work/index"
+  rm -f "$index"
+  GIT_INDEX_FILE="$index" git -C "$1" read-tree HEAD
+  GIT_INDEX_FILE="$index" git -C "$1" add -A -- . ':(exclude).github/workflows'
+  GIT_INDEX_FILE="$index" git -C "$1" write-tree
+}
+
+keep_place() {
+  heads=() branches=() trees=()
+  for repository in "${repositories[@]}"; do
+    heads+=("$(git -C "$repository" rev-parse HEAD)")
+    branches+=("$(git -C "$repository" symbolic-ref -q HEAD || true)")
+    trees+=("$(tree_of "$repository")")
+  done
+}
+
+# Back on the commit and branch it was on, with whatever's changed since left
+# uncommitted: an agent may commit, though it's told not to.
+back_in_place() {
+  for i in "${!repositories[@]}"; do
+    if [ -n "${branches[$i]}" ]; then
+      git -C "${repositories[$i]}" symbolic-ref HEAD "${branches[$i]}"
+    fi
+    git -C "${repositories[$i]}" reset -q --soft "${heads[$i]}"
+  done
+}
+
+put_back() {
+  back_in_place
+  for i in "${!repositories[@]}"; do
+    git -C "${repositories[$i]}" read-tree --reset -u "${trees[$i]}"
+    git -C "${repositories[$i]}" clean -fdq
+  done
+}
+
+anything_changed() {
+  for i in "${!repositories[@]}"; do
+    [ "$(tree_of "${repositories[$i]}")" = "${trees[$i]}" ] || return 0
+  done
+  return 1
+}
+
+# opencode keeps what it used in a database of its own, for every session: a
+# check's is what's been added since the one before.
+opencode_used() {
+  opencode db --format json "
+    SELECT CAST(COALESCE(SUM(json_extract(data, '\$.tokens.input')), 0) AS INTEGER) AS input_tokens,
+           CAST(COALESCE(SUM(COALESCE(json_extract(data, '\$.tokens.output'), 0)
+             + COALESCE(json_extract(data, '\$.tokens.reasoning'), 0)), 0) AS INTEGER) AS output_tokens,
+           CAST(COALESCE(SUM(json_extract(data, '\$.tokens.cache.read')), 0) AS INTEGER) AS cache_read_tokens,
+           CAST(COALESCE(SUM(json_extract(data, '\$.tokens.cache.write')), 0) AS INTEGER) AS cache_write_tokens,
+           COUNT(*) AS turns,
+           COALESCE(SUM(json_extract(data, '\$.cost')), 0) AS cost_usd
+    FROM message
+    WHERE json_extract(data, '\$.role') = 'assistant' AND json_extract(data, '\$.tokens.input') IS NOT NULL" 2>/dev/null |
+    jq -c '.[0] // {}' 2>/dev/null || echo '{}'
+}
+
+# Runs the agent on a prompt, in a session of its own, leaving its reply in
+# reply.md and what it used, if it says, in used.log. It's given no token of
+# GitHub's.
+run_agent() {
+  local prompt=$1 seconds=$2 model=() dirs=() status=0
+  local run=(env -u GITHUB_TOKEN -u GH_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_RUNTIME_TOKEN
+             -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE timeout --kill-after=30 "$seconds")
+  [ -z "${MODEL:-}" ] || model=(--model "$MODEL")
+  rm -f "$work/reply.md" "$work/used.log"
+
+  case "$AGENT" in
+    claude)
+      for folder in ${folders[@]+"${folders[@]}"}; do dirs+=(--add-dir "$folder"); done
+      "${run[@]}" claude --print --output-format json --permission-mode acceptEdits --allowedTools Bash Skill \
+        ${dirs[@]+"${dirs[@]}"} ${model[@]+"${model[@]}"} < "$prompt" > "$work/said.json" || status=$?
+      # A list of all that happened, in some versions, with the result last.
+      jq -c 'if type == "array" then map(select(.type == "result")) | last else . end' "$work/said.json" > "$work/result.json" 2>/dev/null || true
+      jq -r '.result // empty' "$work/result.json" > "$work/reply.md"
+      jq -c 'select(.usage != null) | {input_tokens: (.usage.input_tokens // 0), output_tokens: (.usage.output_tokens // 0),
+        cache_read_tokens: (.usage.cache_read_input_tokens // 0), cache_write_tokens: (.usage.cache_creation_input_tokens // 0),
+        turns: (.num_turns // 0), cost_usd: .total_cost_usd}' "$work/result.json" > "$work/used.log"
+      if [ "$status" -eq 0 ] && [ "$(jq -r 'if .is_error == false then "fine" else "failed" end' "$work/result.json")" != fine ]; then status=1; fi
+      ;;
+    codex)
+      local profile=:workspace
+      [ ${#folders[@]} -eq 0 ] || profile=layered
+      "${run[@]}" codex exec --json --skip-git-repo-check --cd "$GITHUB_WORKSPACE" --output-last-message "$work/reply.md" \
+        --config "default_permissions=\"$profile\"" ${model[@]+"${model[@]}"} - < "$prompt" > "$work/said.jsonl" || status=$?
+      # OpenAI counts cached input within the input, so it's taken out, to
+      # read as Claude's does. Codex gives no cost.
+      jq -c -s '[.[] | select(.type == "turn.completed" and .usage != null)] | select(length > 0) | {
+        input_tokens: (map([.usage.input_tokens - (.usage.cached_input_tokens // 0), 0] | max) | add),
+        output_tokens: (map(.usage.output_tokens) | add), cache_read_tokens: (map(.usage.cached_input_tokens // 0) | add),
+        cache_write_tokens: 0, turns: length}' "$work/said.jsonl" > "$work/used.log" 2>/dev/null || true
+      ;;
+    opencode)
+      local before
+      before=$(opencode_used)
+      "${run[@]}" opencode run ${model[@]+"${model[@]}"} "$(cat "$prompt")" < /dev/null > "$work/said.md" || status=$?
+      sed $'s/\x1b\\[[0-9;]*m//g' "$work/said.md" > "$work/reply.md"
+      opencode_used | jq -c --argjson before "$before" 'select((.turns // 0) > ($before.turns // 0)) |
+        with_entries(.value -= ($before[.key] // 0))' > "$work/used.log" || true
+      ;;
+  esac
+  return "$status"
+}
+
+total=$(jq '.checks | length' "$CHECKS")
+held_by=""
+for ((n = 0; n < total; n++)); do
+  title=$(jq -r ".checks[$n].title" "$CHECKS")
+  blocking=$(jq -r ".checks[$n].blocking == true" "$CHECKS")
+  ran=false passed=false changed=false reply=""
+  left=$((deadline - SECONDS))
+
+  if [ -n "$held_by" ]; then
+    reply="Held back by $held_by."
+  elif [ "$left" -lt 60 ]; then
+    reply="There was no time left to run it."
+  else
+    echo "::group::Check $((n + 1)) of $total: ${title//$'\n'/ }"
+    jq -r "\"\(.about // \"\")\n\n\(.checks[$n].prompt)\"" "$CHECKS" > "$work/prompt.md"
+    keep_place
+    status=0
+    run_agent "$work/prompt.md" $((left < CHECK_SECONDS ? left : CHECK_SECONDS)) || status=$?
+    if [ -s "$work/used.log" ]; then
+      jq -c -s '.[0] + .[1:]' "$work/used.json" "$work/used.log" > "$work/used.next" && mv "$work/used.next" "$work/used.json"
+    fi
+
+    if [ "$status" -ne 0 ] || ! grep -q '[^[:space:]]' "$work/reply.md" 2>/dev/null; then
+      put_back
+      if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then reply="It ran out of time."; else reply="The agent didn't finish it."; fi
+      cat "$work/reply.md" 2>/dev/null || true
+    else
+      ran=true
+      back_in_place
+      cat "$work/reply.md"
+      result=$(grep -iE '^[^[:alnum:]]*result:[^[:alnum:]]*(passed|needs a person)[^[:alnum:]]*$' "$work/reply.md" | tail -n 1 || true)
+      shopt -s nocasematch
+      [[ "$result" == *passed* ]] && passed=true
+      shopt -u nocasematch
+      reply=$(grep -viE '^[^[:alnum:]]*result:[^[:alnum:]]*(passed|needs a person)[^[:alnum:]]*$' "$work/reply.md" || true)
+      if anything_changed; then
+        changed=true
+        tree=$(tree_of "$GITHUB_WORKSPACE")
+        if [ "$tree" != "$(git rev-parse 'HEAD^{tree}')" ]; then
+          commit=$(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit-tree "$tree" -p HEAD -m "Check: $title")
+          git reset -q --soft "$commit"
+          git read-tree "$tree"
+        fi
+      fi
+    fi
+    echo "::endgroup::"
+  fi
+
+  echo "$title: ran $ran, passed $passed, changed $changed"
+  if [ "$blocking" = true ] && [ "$passed" = false ] && [ -z "$held_by" ]; then held_by="$title"; fi
+  jq -c --arg title "$title" --arg reply "$reply" --argjson limit "$REPLY_LIMIT" \
+    --argjson ran "$ran" --argjson passed "$passed" --argjson changed "$changed" \
+    '. + [{title: $title, ran: $ran, passed: $passed, changed: $changed, reply: ($reply | gsub("^\\s+|\\s+$"; "") | .[:$limit])}]' \
+    "$work/found.json" > "$work/found.next" && mv "$work/found.next" "$work/found.json"
+done
+
+jq -c --argjson commits "$commits" '{commits: $commits, results: .}' "$work/found.json" > "$results"
+# Added up, with no cost where none of them gave one.
+jq -c 'select(length > 0) | reduce .[] as $one ({}; reduce ($one | to_entries[] | select(.value != null)) as $entry (.; .[$entry.key] += $entry.value))' \
+  "$work/used.json" > "$usage"
+
+if [ "$(git rev-parse HEAD)" != "$(jq -r --arg name "$GITHUB_REPOSITORY" '.[$name]' <<<"$commits")" ]; then
+  echo "committed=$branch" >> "$GITHUB_OUTPUT"
+fi

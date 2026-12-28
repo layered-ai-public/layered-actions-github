@@ -1,0 +1,40 @@
+name: Read checks
+description: >
+  Reads the checks an issue Layered opened asks for, for run-checks to run,
+  and the issue without them, for the agent.
+
+# Layered leaves them at the end of the issue in a comment GitHub doesn't
+# show, as JSON in base64: <!-- layered-checks ... -->. It's
+#   {"only": true, "about": "...", "checks": [{"title", "prompt", "blocking"}]}
+# where `only` is a round of checks and nothing else, which starts no other
+# work, and `about` is what each check's agent is told before its own prompt.
+# The last one wins, which is Layered's, after whatever someone wrote. One that
+# can't be read fails the run: going on would look as if they'd been run.
+
+inputs:
+  body:
+    description: The issue's body.
+    required: true
+
+outputs:
+  any:
+    description: "true when there are checks to run."
+    value: ${{ steps.read.outputs.any }}
+  only:
+    description: "true when they're all there is to do."
+    value: ${{ steps.read.outputs.only }}
+  body:
+    description: The issue's body without them.
+    value: ${{ steps.read.outputs.body }}
+  file:
+    description: Where they are, for run-checks.
+    value: ${{ steps.read.outputs.file }}
+
+runs:
+  using: composite
+  steps:
+    - id: read
+      shell: bash
+      env:
+        BODY: ${{ inputs.body }}
+      run: bash "$GITHUB_ACTION_PATH/read.sh"

@@ -1,0 +1,104 @@
+name: Run checks
+description: >
+  Runs the checks an issue Layered opened asks for (see read-checks), each in
+  a session of its own, pushes what they put right, and says on the issue what
+  each found.
+
+# One at a time, in order, on what the one before left. Each is a new session
+# of the coding agent with nothing in it but what the check is, so a reviewer
+# hasn't also written what it reviews. What one changes in this repository is
+# committed by itself. What it changes in the app's other repositories is left
+# there, for hand-over-changes, which comes after this.
+#
+# A check ends its reply with "Result: passed" or "Result: needs a person".
+# Without either it needs a person. A blocking one that doesn't pass, or that
+# couldn't be run, holds back those after it. What a check changed before its
+# agent failed, or ran out of time, is put back.
+#
+# Three steps, so that the agents run in one that isn't given the token that
+# pushes. The agent has to be ready to run by its command: Codex's action sets
+# it up and holds its key; Claude and opencode take theirs from the
+# environment this is run with.
+#
+# The comment ends with marks GitHub doesn't show, for Layered: the run, what
+# the agents used, and the results, as JSON in base64:
+#   <!-- layered-check-results ... -->
+#   {"commits": {"owner/name": "<the commit it was at before the first>"},
+#    "results": [{"title", "ran", "passed", "changed", "reply"}]}
+
+inputs:
+  file:
+    description: read-checks' file output.
+    required: true
+  agent:
+    description: claude, codex or opencode.
+    required: true
+  model:
+    description: The model to run them with; the agent's own default when empty.
+    required: false
+    default: ""
+  folders:
+    description: other-repositories' folders output.
+    required: false
+    default: ""
+  bases:
+    description: other-repositories' bases output.
+    required: false
+    default: ""
+  codex-home:
+    description: The folder Codex's action was set up in.
+    required: false
+    default: ""
+  minutes:
+    description: How long they have between them.
+    required: true
+  github-token:
+    description: Reads this repository's history, pushes to it and comments on the issue.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # The change is told from the default branch, and the checkout has neither
+    # it nor any history.
+    - name: Fetch the history
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        set -euo pipefail
+        shallow=()
+        [ "$(git rev-parse --is-shallow-repository)" = false ] || shallow=(--unshallow)
+        auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+        echo "::add-mask::${auth##* }"
+        # In place of the header the checkout may have left, as two are refused.
+        git -c "http.https://github.com/.extraheader=" -c "http.https://github.com/.extraheader=$auth" \
+          fetch -q --no-tags "${shallow[@]}" "https://github.com/$GITHUB_REPOSITORY.git" \
+          "+refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+        git symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
+
+    - name: Run the checks
+      id: run
+      shell: bash
+      env:
+        CHECKS: ${{ inputs.file }}
+        AGENT: ${{ inputs.agent }}
+        MODEL: ${{ inputs.model }}
+        FOLDERS: ${{ inputs.folders }}
+        BASES: ${{ inputs.bases }}
+        CODEX_HOME: ${{ inputs.codex-home }}
+        MINUTES: ${{ inputs.minutes }}
+        ISSUE_NUMBER: ${{ github.event.issue.number }}
+      run: bash "$GITHUB_ACTION_PATH/run.sh"
+
+    # Whatever they found is said even when what they changed can't be pushed,
+    # which then fails the run, so Layered doesn't take it for done.
+    - name: Push what they changed, and say what they found
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        ISSUE_NUMBER: ${{ github.event.issue.number }}
+        COMMITTED: ${{ steps.run.outputs.committed }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: bash "$GITHUB_ACTION_PATH/report.sh"
