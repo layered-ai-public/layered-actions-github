@@ -245,15 +245,16 @@ jobs:
           # it wrote one only as it finished.
           claude_args: |
             --allowedTools "Bash"
-            --append-system-prompt "Someone is watching your GitHub comment while you work. Before you read any files, load mcp__github_comment__update_claude_comment and use it to write your steps in the comment as a checklist (- [ ] for each). As soon as a step is done, update the comment to tick it off (- [x]) before you start the next: never leave several to tick at the end. Your last update is still your reply, written as the request asks."
+            --append-system-prompt "Someone is watching your GitHub comment while you work. Before you read any files, load mcp__github_comment__update_claude_comment and use it to write your steps in the comment as a checklist (- [ ] for each), in plain words for someone who doesn't read code: say what each step is for, not the command or file. As soon as a step is done, update the comment to tick it off (- [x]) before you start the next: never leave several to tick at the end. Your last update is still your reply, written as the request asks."
             ${{ steps.add_dirs.outputs.args }}
             ${{ steps.model.outputs.id && format('--model {0}', steps.model.outputs.id) || '' }}
 
-      # What Claude used, for Layered's Usage page: its tokens, turns and its
-      # own estimate of the cost at list price, from the end of the action's
-      # log, added to the comment Claude answered with, where GitHub doesn't
-      # show it: <!-- layered-usage {...} -->. Only on an issue, which is how
-      # Layered starts a run, and never worth failing the run over.
+      # What Claude used, for Layered's Usage page: its tokens, turns, the
+      # model it ran on and its own estimate of the cost at list price, from
+      # the action's log, added to the comment Claude answered with, where
+      # GitHub doesn't show it: <!-- layered-usage {...} -->. Only on an
+      # issue, which is how Layered starts a run, and never worth failing the
+      # run over.
       - name: Report what Claude used
         if: always() && github.event_name == 'issues' && steps.claude.outputs.execution_file != ''
         continue-on-error: true
@@ -262,13 +263,15 @@ jobs:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
-          usage=$(jq -c '[.[] | select(.type == "result" and .usage != null)] | last | select(. != null) | {
+          usage=$(jq -c '([.[] | select(.type == "system" and .subtype == "init") | .model // empty] | first) as $model
+            | [.[] | select(.type == "result" and .usage != null)] | last | select(. != null) | {
             input_tokens: (.usage.input_tokens // 0),
             output_tokens: (.usage.output_tokens // 0),
             cache_read_tokens: (.usage.cache_read_input_tokens // 0),
             cache_write_tokens: (.usage.cache_creation_input_tokens // 0),
             turns: .num_turns,
-            cost_usd: .total_cost_usd}' "$EXECUTION_FILE")
+            cost_usd: .total_cost_usd,
+            model: $model}' "$EXECUTION_FILE")
           [ -n "$usage" ] || exit 0
           comment=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}/comments?per_page=100" \
             --jq "[.[] | select(.user.type == \"Bot\" and (.body | contains(\"/actions/runs/${GITHUB_RUN_ID}\")))] | last | .id // empty")
