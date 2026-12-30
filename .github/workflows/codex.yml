@@ -284,12 +284,12 @@ jobs:
         run: |
           # What Codex used, for Layered's Usage page: the running total its
           # session log ends with, a turn for each time it counted, and the
-          # model it ran on.
+          # model it ran on. The first, as any after are its subagents'.
           # OpenAI counts cached input within the input, so it's taken out,
           # to read as Claude's does. Codex gives no cost. Never worth
           # failing the answer over.
           usage=""
-          log=$(find "$RUNNER_TEMP/codex-home/sessions" "$HOME/.codex/sessions" -name 'rollout-*.jsonl' 2>/dev/null | sort | tail -n 1 || true)
+          log=$(find "$RUNNER_TEMP/codex-home/sessions" "$HOME/.codex/sessions" -name 'rollout-*.jsonl' 2>/dev/null | sort | head -n 1 || true)
           if [ -n "$log" ]; then
             usage=$(jq -c -s '([.[] | select(.type? == "turn_context") | .payload.model // empty] | last) as $model
               | [.[] | .payload? | select(.type? == "token_count" and .info != null)] | select(length > 0)

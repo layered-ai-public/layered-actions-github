@@ -190,14 +190,16 @@ run_agent() {
   case "$AGENT" in
     claude)
       for folder in ${folders[@]+"${folders[@]}"}; do dirs+=(--add-dir "$folder"); done
-      "${run[@]}" claude --print --output-format json --permission-mode acceptEdits --allowedTools Bash Skill \
+      "${run[@]}" claude --print --verbose --output-format json --permission-mode acceptEdits --allowedTools Bash Skill \
         ${dirs[@]+"${dirs[@]}"} ${model[@]+"${model[@]}"} < "$prompt" > "$work/said.json" || status=$?
-      # A list of all that happened, in some versions, with the result last.
-      jq -c 'if type == "array" then map(select(.type == "result")) | last else . end' "$work/said.json" > "$work/result.json" 2>/dev/null || true
+      # A list of all that happened, with the model it ran on first and the
+      # result last, or in some versions only the result.
+      jq -c 'if type == "array" then (map(select(.type == "result")) | last) + {model: (map(select(.subtype == "init") | .model // empty) | first)} else . end' "$work/said.json" > "$work/result.json" 2>/dev/null || true
       jq -r '.result // empty' "$work/result.json" > "$work/reply.md"
       jq -c 'select(.usage != null) | {input_tokens: (.usage.input_tokens // 0), output_tokens: (.usage.output_tokens // 0),
         cache_read_tokens: (.usage.cache_read_input_tokens // 0), cache_write_tokens: (.usage.cache_creation_input_tokens // 0),
-        turns: (.num_turns // 0), cost_usd: .total_cost_usd}' "$work/result.json" > "$work/used.log"
+        turns: (.num_turns // 0), cost_usd: .total_cost_usd,
+        model: .model}' "$work/result.json" > "$work/used.log"
       if [ "$status" -eq 0 ] && [ "$(jq -r 'if .is_error == false then "fine" else "failed" end' "$work/result.json")" != fine ]; then status=1; fi
       ;;
     codex)
@@ -211,6 +213,12 @@ run_agent() {
         input_tokens: (map([.usage.input_tokens - (.usage.cached_input_tokens // 0), 0] | max) | add),
         output_tokens: (map(.usage.output_tokens) | add), cache_read_tokens: (map(.usage.cached_input_tokens // 0) | add),
         cache_write_tokens: 0, turns: length}' "$work/said.jsonl" > "$work/used.log" 2>/dev/null || true
+      # The model's only in the log of its session, which is named after it.
+      local session log
+      session=$(jq -r 'select(.type == "thread.started") | .thread_id' "$work/said.jsonl" 2>/dev/null | head -n 1 || true)
+      log=$(find "${CODEX_HOME:-$HOME/.codex}/sessions" -name "rollout-*-${session:-none}.jsonl" 2>/dev/null | head -n 1 || true)
+      if [ -n "$log" ] && jq -c -s --slurpfile used "$work/used.log" '([.[] | select(.type? == "turn_context") | .payload.model // empty] | last) as $model
+        | $used[] + {model: $model}' "$log" > "$work/used.next" 2>/dev/null; then mv "$work/used.next" "$work/used.log"; fi
       ;;
     opencode)
       local before
@@ -298,8 +306,9 @@ done
 
 jq -c --argjson commits "$commits" --arg name "$GITHUB_REPOSITORY" --arg left "$(git rev-parse HEAD)" \
   '{commits: $commits, left: {($name): $left}, results: .}' <<<"$found" > "$results"
-# Added up, with no cost where none of them gave one.
-jq -c 'select(length > 0) | reduce .[] as $one ({}; reduce ($one | to_entries[] | select(.value != null)) as $entry (.; .[$entry.key] += $entry.value))' \
+# Added up, with no cost where none of them gave one, and the model of the
+# last to give one.
+jq -c 'select(length > 0) | reduce .[] as $one ({}; reduce ($one | to_entries[] | select(.value != null)) as $entry (.; .[$entry.key] |= if $entry.key == "model" then $entry.value else . + $entry.value end))' \
   "$work/used.json" > "$usage"
 
 if [ "$(git rev-parse HEAD)" != "$(jq -r --arg name "$GITHUB_REPOSITORY" '.[$name]' <<<"$commits")" ]; then
