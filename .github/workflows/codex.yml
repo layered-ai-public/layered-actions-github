@@ -278,8 +278,6 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # No hook of the repository's runs with the token.
-          git config core.hooksPath /dev/null
           git commit -m "$ISSUE_TITLE" -m "Co-authored-by: Codex <codex@openai.com>"
           git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
