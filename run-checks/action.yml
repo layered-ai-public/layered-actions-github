@@ -40,7 +40,7 @@ inputs:
     required: false
     default: ""
   folders:
-    description: other-repositories' folders output, for Claude, which has to be told of each.
+    description: other-repositories' folders output.
     required: false
     default: ""
   bases:
@@ -134,9 +134,7 @@ runs:
         CODEX_HOME: ${{ inputs.codex-home }}
         MINUTES: ${{ inputs.minutes }}
         ISSUE_NUMBER: ${{ github.event.issue.number }}
-      # Taken from this shell too, not only the agent, which can read what the
-      # processes above it were started with.
-      run: exec env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_RUNTIME_TOKEN bash "$GITHUB_ACTION_PATH/run.sh"
+      run: bash "$GITHUB_ACTION_PATH/run.sh"
 
     # Whatever they found is said even when what they changed can't be pushed,
     # which then fails the run, so Layered doesn't take it for done.

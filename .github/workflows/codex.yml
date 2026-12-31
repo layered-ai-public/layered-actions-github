@@ -22,10 +22,9 @@ name: Codex
 # from an issue only, never a comment or a pull request.
 #
 # Codex only answers people with write access to the repository; the action
-# checks. Like Claude, it runs any shell command and has network access, but
-# the action keeps sudo, Docker and the API key from it. It isn't handed a
-# token of GitHub's, but nothing keeps it from the one later steps use, which
-# Claude is given. Pushes made with this workflow's GITHUB_TOKEN don't
+# checks. Like Claude, it has network access and can write to the runner's
+# files, but not to a repository's .git, and the action keeps sudo, Docker and
+# the API key from it. Pushes made with this workflow's GITHUB_TOKEN don't
 # trigger other workflows, so CI won't run on Codex's branch until someone
 # pushes to it.
 
@@ -125,6 +124,7 @@ jobs:
           body: ${{ github.event.issue.body }}
 
       - name: Note where the work starts
+        if: steps.checks.outputs.any == 'true'
         id: started
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -135,6 +135,24 @@ jobs:
         uses: layered-ai-public/layered-actions-github/other-repositories@v1
         with:
           layered-url: ${{ vars.LAYERED_URL }}
+
+      # The action refuses --add-dir alongside a permission profile, so a
+      # profile of our own extends :workspace with each of them as a workspace
+      # root, whose .git, like this checkout's, stays read-only: the workflow
+      # commits and pushes, so nothing Codex leaves there can go astray or run
+      # with its token. The home folder is for what tools keep there, and
+      # without the network Chrome can't start, so there'd be no screenshots.
+      - name: Let Codex reach them, and the network
+        env:
+          FOLDERS: ${{ steps.others.outputs.folders }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/codex-home"
+          {
+            printf '[permissions.layered]\nextends = ":workspace"\n\n[permissions.layered.workspace_roots]\n'
+            printf '%s\n' "$FOLDERS" | sed -n 's#^\(/.*\)$#"\1" = true#p'
+            printf '\n[permissions.layered.filesystem]\n"~" = "write"\n\n[permissions.layered.network]\nenabled = true\n'
+          } > "$RUNNER_TEMP/codex-home/config.toml"
+          cat "$RUNNER_TEMP/codex-home/config.toml"
 
       # Codex runs bin/rails, the tests and rubocop as it works. The tests need
       # what ci.yml's test job installs.
@@ -218,11 +236,7 @@ jobs:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           # Empty, as when the issue names none, is the action's own default.
           model: ${{ steps.model.outputs.id }}
-          # A sandbox that keeps the network from it stops Chrome starting, and
-          # with it any screenshot. What keeps this safe is that the action only
-          # answers people with write access to the repository, and drops sudo
-          # (its safety-strategy) before it starts Codex.
-          permission-profile: ":danger-full-access"
+          permission-profile: layered
           codex-home: ${{ runner.temp }}/codex-home
           prompt: |
             You're working on issue #${{ github.event.issue.number }} in ${{ github.repository }}.
@@ -248,23 +262,17 @@ jobs:
         id: push
         env:
           BRANCH: ${{ steps.branch.outputs.name }}
-          START: ${{ steps.started.outputs.commit }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Codex may have committed after all, or changed branch: what it left
-          # is put on the build's, and compared with where it started. No hook
-          # it left, or a package it installed did, is run with the token.
-          git config core.hooksPath /dev/null
-          git checkout -q -B "$BRANCH"
           git add -A
-          if git diff --cached --quiet "$START"; then
+          if git diff --cached --quiet; then
             echo "pushed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git diff --cached --quiet || git commit -m "$ISSUE_TITLE" -m "Co-authored-by: Codex <codex@openai.com>"
+          git commit -m "$ISSUE_TITLE" -m "Co-authored-by: Codex <codex@openai.com>"
           git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
 
@@ -339,6 +347,7 @@ jobs:
           asked: ${{ steps.checks.outputs.asked }}
           agent: codex
           model: ${{ steps.model.outputs.id }}
+          folders: ${{ steps.others.outputs.folders }}
           bases: ${{ steps.others.outputs.bases }}
           since: ${{ steps.checks.outputs.only != 'true' && steps.started.outputs.commit || '' }}
           codex-home: ${{ runner.temp }}/codex-home

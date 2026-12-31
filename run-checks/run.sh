@@ -204,7 +204,7 @@ run_agent() {
       ;;
     codex)
       "${run[@]}" codex exec --json --skip-git-repo-check --cd "$GITHUB_WORKSPACE" --output-last-message "$work/reply.md" \
-        --config 'default_permissions=":danger-full-access"' ${model[@]+"${model[@]}"} - < "$prompt" > "$work/said.jsonl" || status=$?
+        --config 'default_permissions="layered"' ${model[@]+"${model[@]}"} - < "$prompt" > "$work/said.jsonl" || status=$?
       # OpenAI counts cached input within the input, so it's taken out, to
       # read as Claude's does. Codex gives no cost.
       jq -c -s '[.[] | select(.type == "turn.completed" and .usage != null)] | select(length > 0) | {
