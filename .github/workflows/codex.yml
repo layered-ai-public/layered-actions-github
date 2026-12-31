@@ -22,11 +22,11 @@ name: Codex
 # from an issue only, never a comment or a pull request.
 #
 # Codex only answers people with write access to the repository; the action
-# checks. Like Claude, it has network access and can write to the runner's
-# files, but not to a repository's .git, and the action keeps sudo, Docker and
-# the API key from it. Pushes made with this workflow's GITHUB_TOKEN don't
-# trigger other workflows, so CI won't run on Codex's branch until someone
-# pushes to it.
+# checks. It has network access, as Claude does, but can only write to what it
+# works on and a few folders of Chrome's, not to a repository's .git, and the
+# action keeps sudo, Docker and the API key from it. Pushes made with this
+# workflow's GITHUB_TOKEN don't trigger other workflows, so CI won't run on
+# Codex's branch until someone pushes to it.
 
 # Called from the app's own .github/workflows/layered-codex.yml, which keeps
 # the triggers, the run's name and the permissions; this file is the rest.
@@ -140,17 +140,21 @@ jobs:
       # profile of our own extends :workspace with each of them as a workspace
       # root, whose .git, like this checkout's, stays read-only: the workflow
       # commits and pushes, so nothing Codex leaves there can go astray or run
-      # with its token. The home folder is for what tools keep there, and
-      # without the network Chrome can't start, so there'd be no screenshots.
+      # with its token. For the same reason the home folder isn't opened to
+      # it, as the runner keeps the job's own files there, only the folders
+      # Chrome needs. It can't start without those, or without the network,
+      # and there'd be no screenshots.
       - name: Let Codex reach them, and the network
         env:
           FOLDERS: ${{ steps.others.outputs.folders }}
         run: |
-          mkdir -p "$RUNNER_TEMP/codex-home"
+          mkdir -p "$RUNNER_TEMP/codex-home" ~/.cache ~/.config/google-chrome ~/.config/chromium
           {
             printf '[permissions.layered]\nextends = ":workspace"\n\n[permissions.layered.workspace_roots]\n'
             printf '%s\n' "$FOLDERS" | sed -n 's#^\(/.*\)$#"\1" = true#p'
-            printf '\n[permissions.layered.filesystem]\n"~" = "write"\n\n[permissions.layered.network]\nenabled = true\n'
+            printf '\n[permissions.layered.filesystem]\n'
+            printf '"~/%s" = "write"\n' .cache .config/google-chrome .config/chromium
+            printf '\n[permissions.layered.network]\nenabled = true\n'
           } > "$RUNNER_TEMP/codex-home/config.toml"
           cat "$RUNNER_TEMP/codex-home/config.toml"
 
