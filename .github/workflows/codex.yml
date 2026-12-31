@@ -22,10 +22,11 @@ name: Codex
 # from an issue only, never a comment or a pull request.
 #
 # Codex only answers people with write access to the repository; the action
-# checks. It runs without network access, so everything it needs is installed
-# before it starts. Pushes made with this workflow's GITHUB_TOKEN don't
-# trigger other workflows, so CI won't run on Codex's branch until someone
-# pushes to it.
+# checks. It has network access, as Claude does, but can only write to what it
+# works on and a few folders of Chrome's, not to a repository's .git, and the
+# action keeps sudo, Docker and the API key from it. Pushes made with this
+# workflow's GITHUB_TOKEN don't trigger other workflows, so CI won't run on
+# Codex's branch until someone pushes to it.
 
 # Called from the app's own .github/workflows/layered-codex.yml, which keeps
 # the triggers, the run's name and the permissions; this file is the rest.
@@ -137,22 +138,30 @@ jobs:
 
       # The action refuses --add-dir alongside a permission profile, so a
       # profile of our own extends :workspace with each of them as a workspace
-      # root. A folder not listed stays out of reach, and their .git, like
-      # this checkout's, stays read-only.
-      - name: Let Codex reach them
-        if: steps.others.outputs.folders != ''
+      # root, whose .git, like this checkout's, stays read-only: the workflow
+      # commits and pushes, so nothing Codex leaves there can go astray or run
+      # with its token. For the same reason the home folder isn't opened to
+      # it, as the runner keeps the job's own files there, only the folders
+      # Chrome needs. It can't start without those, or without the network,
+      # and there'd be no screenshots. With the network it could also ask the
+      # runner's own systemd to run things for it, unless kept from /run/user.
+      - name: Let Codex reach them, and the network
         env:
           FOLDERS: ${{ steps.others.outputs.folders }}
         run: |
-          mkdir -p "$RUNNER_TEMP/codex-home"
+          mkdir -p "$RUNNER_TEMP/codex-home" ~/.cache ~/.config/google-chrome ~/.config/chromium
           {
             printf '[permissions.layered]\nextends = ":workspace"\n\n[permissions.layered.workspace_roots]\n'
             printf '%s\n' "$FOLDERS" | sed -n 's#^\(/.*\)$#"\1" = true#p'
+            printf '\n[permissions.layered.filesystem]\n'
+            printf '"~/%s" = "write"\n' .cache .config/google-chrome .config/chromium
+            printf '"/run/user" = "deny"\n'
+            printf '\n[permissions.layered.network]\nenabled = true\n'
           } > "$RUNNER_TEMP/codex-home/config.toml"
           cat "$RUNNER_TEMP/codex-home/config.toml"
 
-      # Codex runs bin/rails, the tests and rubocop as it works, with no
-      # network. The tests need what ci.yml's test job installs.
+      # Codex runs bin/rails, the tests and rubocop as it works. The tests need
+      # what ci.yml's test job installs.
       #
       # An app that needs more than one made from layered-foundation does lists
       # its apt packages in .layered/packages, one a line (see the README).
@@ -233,7 +242,7 @@ jobs:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           # Empty, as when the issue names none, is the action's own default.
           model: ${{ steps.model.outputs.id }}
-          permission-profile: ${{ steps.others.outputs.folders != '' && 'layered' || ':workspace' }}
+          permission-profile: layered
           codex-home: ${{ runner.temp }}/codex-home
           prompt: |
             You're working on issue #${{ github.event.issue.number }} in ${{ github.repository }}.

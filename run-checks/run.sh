@@ -203,10 +203,8 @@ run_agent() {
       if [ "$status" -eq 0 ] && [ "$(jq -r 'if .is_error == false then "fine" else "failed" end' "$work/result.json")" != fine ]; then status=1; fi
       ;;
     codex)
-      local profile=:workspace
-      [ ${#folders[@]} -eq 0 ] || profile=layered
       "${run[@]}" codex exec --json --skip-git-repo-check --cd "$GITHUB_WORKSPACE" --output-last-message "$work/reply.md" \
-        --config "default_permissions=\"$profile\"" ${model[@]+"${model[@]}"} - < "$prompt" > "$work/said.jsonl" || status=$?
+        --config 'default_permissions="layered"' ${model[@]+"${model[@]}"} - < "$prompt" > "$work/said.jsonl" || status=$?
       # OpenAI counts cached input within the input, so it's taken out, to
       # read as Claude's does. Codex gives no cost.
       jq -c -s '[.[] | select(.type == "turn.completed" and .usage != null)] | select(length > 0) | {

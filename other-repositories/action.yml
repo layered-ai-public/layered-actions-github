@@ -234,13 +234,13 @@ runs:
             folders+=("$folder")
             {
               echo "screenshots=$folder"
-              echo "screenshots_prompt=If your change alters how any page looks, take screenshots of it once it's finished, and leave them in $folder." \
+              echo "screenshots_prompt=If your change alters how any page looks, even a little, the work isn't finished until you've taken screenshots of it, which are how the person who asked sees what you built. Make taking them a step of its own, once the rest is done, and leave them in $folder." \
                 "Up to 4 pages, the ones that matter most, each at two widths: 1440 pixels, named like 'Home page, desktop.png', and 390 pixels, named like 'Home page, phone.png'." \
                 "Start each name with what the page is, in plain words. Save PNG or JPEG files under 5 MB, of the whole page, or of the part you changed when it's very long." \
                 "Use the project's own way of taking screenshots if it has one, such as bin/screenshots, or else the Chrome installed here, headless." \
                 "Where a page needs someone signed in, or something to show, make them up in the local database, and don't commit any of it." \
                 "Look at each screenshot, put right anything your change made look wrong, and take it again." \
-                "If you can't take them, finish the change anyway and say so in one sentence of your reply. If no page looks different, take none and don't mention it."
+                "Leave them out only if you've tried and it didn't work: then finish the change anyway, and say in one sentence of your reply what stopped you. If no page looks different, take none and don't mention it."
             } >> "$GITHUB_OUTPUT"
           else
             echo "::warning::No screenshots will be taken, as ../$screenshots can't be made."

@@ -315,25 +315,14 @@ jobs:
         if: github.event_name == 'issues'
         run: npm install --global opencode-ai
 
-      # It runs unattended, so it's allowed to edit and run commands without
-      # asking.
+      # Some things, such as a file outside this checkout or a .env, opencode
+      # asks about first. With no one to answer it refuses, and stops there and
+      # then, as if it had finished. It can run any command already, so there's
+      # nothing left to ask.
       - name: Say what opencode may do
         if: github.event_name == 'issues'
-        env:
-          FOLDERS: ${{ steps.others.outputs.folders }}
         run: |
-          # Outside this checkout, opencode asks first, and with no one to
-          # answer it refuses: the app's other repositories are allowed, and
-          # the folder they're in with this checkout, which holds nothing
-          # else, so it can look for them there.
-          config="$RUNNER_TEMP/opencode.json"
-          printf '%s\n' "$FOLDERS" | jq -R -s --arg parent "$(dirname "$GITHUB_WORKSPACE")" '
-            (split("\n") | map(select(startswith("/")))) as $folders
-            | {"$schema": "https://opencode.ai/config.json",
-               permission: {edit: "allow", bash: "allow",
-                 external_directory: ($folders | map({key: "\(.)/**", value: "allow"}) | from_entries
-                   | if . == {} then . else . + {"\($parent)/*": "allow"} end)}}
-            | if .permission.external_directory == {} then del(.permission.external_directory) else . end' > "$config"
+          echo '{"$schema": "https://opencode.ai/config.json", "permission": "allow"}' > "$RUNNER_TEMP/opencode.json"
 
       # Its reply goes in a file it's told of, which is taken out of the
       # checkout before anything's committed; with no file, what it said is the
