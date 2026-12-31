@@ -34,12 +34,17 @@ jobs:
       - name: Check the scripts in the actions
         run: |
           ruby -ryaml -ropen3 -e '
-            failed = Dir["*/action.yml"].sort.flat_map { |file|
-              YAML.load_file(file).dig("runs", "steps").select { |step| step["run"] }.reject { |step|
+            ok = true
+            Dir["*/action.yml"].sort.each do |file|
+              YAML.load_file(file).dig("runs", "steps").each do |step|
+                next unless step["run"]
+
                 script = step["run"].gsub(/\$\{\{.*?\}\}/m, "expression")
                 output, status = Open3.capture2e("shellcheck", "--shell=bash", "-", stdin_data: script)
-                puts "#{file}: #{step["name"] || step["id"]}", output unless status.success?
-                status.success?
-              }
-            }
-            exit failed.empty?'
+                next if status.success?
+
+                puts "#{file}: #{step["name"] || step["id"]}", output
+                ok = false
+              end
+            end
+            exit ok'
