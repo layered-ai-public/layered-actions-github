@@ -8,7 +8,8 @@ description: >
 # Each is kept as an artifact of its own, not zipped, so Layered can show one
 # without unpacking anything. An artifact that isn't zipped holds one file, and
 # a composite action can't repeat a step, so there's a step for each of the
-# eight there can be: four pages, at both widths.
+# eight there can be: four pages, at both widths. One that fails doesn't stop
+# the rest.
 #
 # They count towards the repository's storage on GitHub, so they're kept 30
 # days, or for as long as the repository keeps artifacts when that's shorter.
@@ -28,56 +29,56 @@ runs:
         FOLDER: ${{ inputs.folder }}
       run: bash "$GITHUB_ACTION_PATH/save.sh"
 
-    - if: steps.pick.outputs.file_1 != ''
+    - if: ${{ !cancelled() && steps.pick.outputs.file_1 != '' }}
       uses: actions/upload-artifact@v7
       with:
         path: ${{ steps.pick.outputs.file_1 }}
         archive: false
         retention-days: 30
 
-    - if: steps.pick.outputs.file_2 != ''
+    - if: ${{ !cancelled() && steps.pick.outputs.file_2 != '' }}
       uses: actions/upload-artifact@v7
       with:
         path: ${{ steps.pick.outputs.file_2 }}
         archive: false
         retention-days: 30
 
-    - if: steps.pick.outputs.file_3 != ''
+    - if: ${{ !cancelled() && steps.pick.outputs.file_3 != '' }}
       uses: actions/upload-artifact@v7
       with:
         path: ${{ steps.pick.outputs.file_3 }}
         archive: false
         retention-days: 30
 
-    - if: steps.pick.outputs.file_4 != ''
+    - if: ${{ !cancelled() && steps.pick.outputs.file_4 != '' }}
       uses: actions/upload-artifact@v7
       with:
         path: ${{ steps.pick.outputs.file_4 }}
         archive: false
         retention-days: 30
 
-    - if: steps.pick.outputs.file_5 != ''
+    - if: ${{ !cancelled() && steps.pick.outputs.file_5 != '' }}
       uses: actions/upload-artifact@v7
       with:
         path: ${{ steps.pick.outputs.file_5 }}
         archive: false
         retention-days: 30
 
-    - if: steps.pick.outputs.file_6 != ''
+    - if: ${{ !cancelled() && steps.pick.outputs.file_6 != '' }}
       uses: actions/upload-artifact@v7
       with:
         path: ${{ steps.pick.outputs.file_6 }}
         archive: false
         retention-days: 30
 
-    - if: steps.pick.outputs.file_7 != ''
+    - if: ${{ !cancelled() && steps.pick.outputs.file_7 != '' }}
       uses: actions/upload-artifact@v7
       with:
         path: ${{ steps.pick.outputs.file_7 }}
         archive: false
         retention-days: 30
 
-    - if: steps.pick.outputs.file_8 != ''
+    - if: ${{ !cancelled() && steps.pick.outputs.file_8 != '' }}
       uses: actions/upload-artifact@v7
       with:
         path: ${{ steps.pick.outputs.file_8 }}

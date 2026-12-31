@@ -41,9 +41,13 @@ while IFS= read -r -d '' path; do
   page=$(printf '%s' "$page" | tr '":<>|*?/\\[]' ' ' | tr -d '[:cntrl:]' | sed -E 's/ +/ /g; s/^ | $//g')
   page=${page:0:80}
   [ -n "$page" ] || continue
+  name="$(printf 'layered-screenshot %02d' $((number + 1))) $page, $screen.$type"
+  # A name of long characters can be too long for the disk.
+  if ! cp "$path" "$to/$name"; then
+    echo "::warning::Left out $file, which couldn't be copied."
+    continue
+  fi
   number=$((number + 1))
-  name="$(printf 'layered-screenshot %02d' "$number") $page, $screen.$type"
-  cp "$path" "$to/$name"
   echo "file_$number=$to/$name" >> "$GITHUB_OUTPUT"
   echo "Saving $name"
 done < <(find "$FOLDER" -maxdepth 1 -type f -size +0 -print0 | sort -z)
