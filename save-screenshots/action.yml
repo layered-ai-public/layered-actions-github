@@ -1,0 +1,86 @@
+name: Save screenshots
+description: >
+  Keeps the screenshots the coding agent took of the pages it changed, on the
+  workflow run, for Layered to show on the task.
+
+# The agent leaves them in the folder other-repositories made, named for the
+# page and how wide it was: "Home page, desktop.png", "Home page, phone.png".
+# Each is kept as an artifact of its own, not zipped, so Layered can show one
+# without unpacking anything. An artifact that isn't zipped holds one file, and
+# a composite action can't repeat a step, so there's a step for each of the
+# eight there can be: four pages, at both widths. One that fails doesn't stop
+# the rest.
+#
+# They count towards the repository's storage on GitHub, so they're kept 30
+# days, or for as long as the repository keeps artifacts when that's shorter.
+
+inputs:
+  folder:
+    description: other-repositories' screenshots output.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Pick out the screenshots
+      id: pick
+      shell: bash
+      env:
+        FOLDER: ${{ inputs.folder }}
+      run: bash "$GITHUB_ACTION_PATH/save.sh"
+
+    - if: ${{ !cancelled() && steps.pick.outputs.file_1 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.pick.outputs.file_1 }}
+        archive: false
+        retention-days: 30
+
+    - if: ${{ !cancelled() && steps.pick.outputs.file_2 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.pick.outputs.file_2 }}
+        archive: false
+        retention-days: 30
+
+    - if: ${{ !cancelled() && steps.pick.outputs.file_3 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.pick.outputs.file_3 }}
+        archive: false
+        retention-days: 30
+
+    - if: ${{ !cancelled() && steps.pick.outputs.file_4 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.pick.outputs.file_4 }}
+        archive: false
+        retention-days: 30
+
+    - if: ${{ !cancelled() && steps.pick.outputs.file_5 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.pick.outputs.file_5 }}
+        archive: false
+        retention-days: 30
+
+    - if: ${{ !cancelled() && steps.pick.outputs.file_6 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.pick.outputs.file_6 }}
+        archive: false
+        retention-days: 30
+
+    - if: ${{ !cancelled() && steps.pick.outputs.file_7 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.pick.outputs.file_7 }}
+        archive: false
+        retention-days: 30
+
+    - if: ${{ !cancelled() && steps.pick.outputs.file_8 != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{ steps.pick.outputs.file_8 }}
+        archive: false
+        retention-days: 30

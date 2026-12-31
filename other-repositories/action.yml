@@ -38,6 +38,11 @@ description: >
 # the checkout, so none is committed. A skill that can't be written fails the
 # run, as a file does.
 #
+# A build is told where to leave screenshots of the pages it changes: a folder
+# Layered names, beside the checkout too, which save-screenshots keeps them
+# from. What to ask the agent for is an output, empty for any other run, or
+# from a Layered that shows none.
+#
 # The job needs the id-token: write permission, which the app's own workflow
 # has to grant too.
 
@@ -57,6 +62,12 @@ outputs:
   bases:
     description: "Each repository's owner/name and the commit it was checked out at, one to a line, for hand-over-changes."
     value: ${{ steps.clone.outputs.bases }}
+  screenshots:
+    description: The folder the agent leaves screenshots in, for save-screenshots; empty when none are wanted.
+    value: ${{ steps.clone.outputs.screenshots }}
+  screenshots-prompt:
+    description: What to ask the agent for them, on one line and with no double quotes; empty when none are wanted.
+    value: ${{ steps.clone.outputs.screenshots_prompt }}
 
 runs:
   using: composite
@@ -213,6 +224,27 @@ runs:
           fi
           jq -r '.skills[] | "Added the skill \(.name)"' <<<"$answer"
           folders+=("$folder")
+        fi
+
+        # Where a build leaves screenshots. Never worth failing the run over.
+        screenshots=$(jq -r '.screenshots_folder // empty' <<<"$answer")
+        if [ -n "$screenshots" ]; then
+          folder="$parent/$screenshots"
+          if [[ "$screenshots" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ && ! -e "$folder" ]] && mkdir "$folder"; then
+            folders+=("$folder")
+            {
+              echo "screenshots=$folder"
+              echo "screenshots_prompt=If your change alters how any page looks, take screenshots of it once it's finished, and leave them in $folder." \
+                "Up to 4 pages, the ones that matter most, each at two widths: 1440 pixels, named like 'Home page, desktop.png', and 390 pixels, named like 'Home page, phone.png'." \
+                "Start each name with what the page is, in plain words. Save PNG or JPEG files under 5 MB, of the whole page, or of the part you changed when it's very long." \
+                "Use the project's own way of taking screenshots if it has one, such as bin/screenshots, or else the Chrome installed here, headless." \
+                "Where a page needs someone signed in, or something to show, make them up in the local database, and don't commit any of it." \
+                "Look at each screenshot, put right anything your change made look wrong, and take it again." \
+                "If you can't take them, finish the change anyway and say so in one sentence of your reply. If no page looks different, take none and don't mention it."
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No screenshots will be taken, as ../$screenshots can't be made."
+          fi
         fi
 
         [ ${#folders[@]} -gt 0 ] || exit 0

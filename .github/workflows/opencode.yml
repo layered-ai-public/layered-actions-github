@@ -359,6 +359,7 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
           ISSUE_BODY: ${{ steps.checks.outputs.body }}
+          SCREENSHOTS_PROMPT: ${{ steps.others.outputs.screenshots-prompt }}
         run: |
           prompt="$RUNNER_TEMP/prompt.md"
           cat > "$prompt" <<PROMPT
@@ -372,6 +373,8 @@ jobs:
 
           Finish by writing a short reply for the issue, in Markdown, to opencode-reply.md at the root of the
           checkout: what you changed and why, or your answer.
+
+          ${SCREENSHOTS_PROMPT}
 
           The issue:
           ----
@@ -461,6 +464,15 @@ jobs:
             fi
           } > "$RUNNER_TEMP/answer.md"
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/answer.md"
+
+      # Pictures of the pages it changed, for the task's page in Layered (see
+      # save-screenshots/action.yml). Not worth failing the run over.
+      - name: Save the screenshots
+        if: github.event_name == 'issues' && steps.checks.outputs.only != 'true' && steps.others.outputs.screenshots != ''
+        continue-on-error: true
+        uses: layered-ai-public/layered-actions-github/save-screenshots@v1
+        with:
+          folder: ${{ steps.others.outputs.screenshots }}
 
       # Each in a session of its own (see run-checks/action.yml): after a
       # build, once it's pushed something, when whatever goes wrong with them
