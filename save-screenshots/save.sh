@@ -14,19 +14,20 @@ to="$RUNNER_TEMP/layered-screenshots"
 rm -rf "$to"
 mkdir -p "$to"
 
-# In the order they were taken, a page's two together.
-declare -A places
-pages=()
-while IFS= read -r -d '' entry; do
-  path=${entry#* }
+# By name, which puts a page's two together.
+number=0
+while IFS= read -r -d '' path; do
+  if [ "$number" -eq "$LIMIT" ]; then
+    echo "::warning::Left out the rest, as $LIMIT are kept."
+    break
+  fi
   file=$(basename "$path")
   if [[ ! "$file" =~ ^(.+),\ *(desktop|phone)\.(png|jpg|jpeg)$ ]]; then
     echo "Left out $file, which isn't named as a screenshot."
     continue
   fi
-  page=${BASH_REMATCH[1]} screen=${BASH_REMATCH[2]} type=${BASH_REMATCH[3]}
-  size=$(stat -c %s "$path")
-  if [ "$size" -gt "$BYTE_LIMIT" ]; then
+  page=${BASH_REMATCH[1]} screen=${BASH_REMATCH[2]}
+  if [ "$(stat -c %s "$path")" -gt "$BYTE_LIMIT" ]; then
     echo "::warning::Left out $file, which is over 5 MB."
     continue
   fi
@@ -40,20 +41,10 @@ while IFS= read -r -d '' entry; do
   page=$(printf '%s' "$page" | tr '":<>|*?/\\[]' ' ' | tr -d '[:cntrl:]' | sed -E 's/ +/ /g; s/^ | $//g')
   page=${page:0:80}
   [ -n "$page" ] || continue
-  [ -n "${places["$page,desktop"]:-}${places["$page,phone"]:-}" ] || pages+=("$page")
-  places["$page,$screen"]="$type $path"
-done < <(find "$FOLDER" -maxdepth 1 -type f -size +0 -printf '%T@ %p\0' | sort -zn)
-
-number=0
-for page in ${pages[@]+"${pages[@]}"}; do
-  for screen in desktop phone; do
-    place=${places["$page,$screen"]:-}
-    [ -n "$place" ] && [ "$number" -lt "$LIMIT" ] || continue
-    number=$((number + 1))
-    name="$(printf 'layered-screenshot %02d' "$number") $page, $screen.${place%% *}"
-    cp "${place#* }" "$to/$name"
-    echo "file_$number=$to/$name" >> "$GITHUB_OUTPUT"
-    echo "Saving $name"
-  done
-done
+  number=$((number + 1))
+  name="$(printf 'layered-screenshot %02d' "$number") $page, $screen.$type"
+  cp "$path" "$to/$name"
+  echo "file_$number=$to/$name" >> "$GITHUB_OUTPUT"
+  echo "Saving $name"
+done < <(find "$FOLDER" -maxdepth 1 -type f -size +0 -print0 | sort -z)
 [ "$number" -gt 0 ] || echo "No screenshots to save."

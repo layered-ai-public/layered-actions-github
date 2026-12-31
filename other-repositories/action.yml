@@ -235,7 +235,7 @@ runs:
             {
               echo "screenshots=$folder"
               echo "screenshots_prompt=If your change alters how any page looks, take screenshots of it once it's finished, and leave them in $folder." \
-                "Up to 4 pages, the most important first, each at two widths: 1440 pixels, named like 'Home page, desktop.png', and 390 pixels, named like 'Home page, phone.png'." \
+                "Up to 4 pages, the ones that matter most, each at two widths: 1440 pixels, named like 'Home page, desktop.png', and 390 pixels, named like 'Home page, phone.png'." \
                 "Start each name with what the page is, in plain words. Save PNG or JPEG files under 5 MB, of the whole page, or of the part you changed when it's very long." \
                 "Use the project's own way of taking screenshots if it has one, such as bin/screenshots, or else the Chrome installed here, headless." \
                 "Where a page needs someone signed in, or something to show, make them up in the local database, and don't commit any of it." \
