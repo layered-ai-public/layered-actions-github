@@ -1,0 +1,50 @@
+name: CI
+
+# Checks this repository's own changes. Nothing outside it uses this file.
+
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    env:
+      # What's likely to be a mistake, not matters of style.
+      SHELLCHECK_OPTS: --severity=warning
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # It doesn't know of openai/codex-action's newer input yet.
+      - name: Check the workflows, and the scripts in them
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color -ignore "input \"permission-profile\" is not defined in action \"openai/codex-action@v1\""
+
+      - name: Check the shell scripts
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
+
+      # actionlint reads workflows only. GitHub fills in each expression before
+      # the script is run, so a word stands in for it here.
+      - name: Check the scripts in the actions
+        run: |
+          ruby -ryaml -ropen3 -e '
+            ok = true
+            Dir["*/action.yml"].sort.each do |file|
+              YAML.load_file(file).dig("runs", "steps").each do |step|
+                next unless step["run"]
+
+                script = step["run"].gsub(/\$\{\{.*?\}\}/m, "expression")
+                output, status = Open3.capture2e("shellcheck", "--shell=bash", "-", stdin_data: script)
+                next if status.success?
+
+                puts "#{file}: #{step["name"] || step["id"]}", output
+                ok = false
+              end
+            end
+            exit ok'
