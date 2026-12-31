@@ -124,7 +124,6 @@ jobs:
           body: ${{ github.event.issue.body }}
 
       - name: Note where the work starts
-        if: steps.checks.outputs.any == 'true'
         id: started
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -187,7 +186,6 @@ jobs:
           branch="layered/codex/issue-${ISSUE_NUMBER}-$(date -u +%Y%m%d-%H%M)"
           git checkout -b "$branch"
           echo "name=$branch" >> "$GITHUB_OUTPUT"
-          echo "start=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # The last such line wins, which in an issue Layered opened is its own,
       # after the prompt. The id is quoted, so a prompt's "Model: User" isn't
@@ -249,7 +247,7 @@ jobs:
         id: push
         env:
           BRANCH: ${{ steps.branch.outputs.name }}
-          START: ${{ steps.branch.outputs.start }}
+          START: ${{ steps.started.outputs.commit }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -336,7 +334,6 @@ jobs:
           asked: ${{ steps.checks.outputs.asked }}
           agent: codex
           model: ${{ steps.model.outputs.id }}
-          folders: ${{ steps.others.outputs.folders }}
           bases: ${{ steps.others.outputs.bases }}
           since: ${{ steps.checks.outputs.only != 'true' && steps.started.outputs.commit || '' }}
           codex-home: ${{ runner.temp }}/codex-home

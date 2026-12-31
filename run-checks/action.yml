@@ -40,7 +40,7 @@ inputs:
     required: false
     default: ""
   folders:
-    description: other-repositories' folders output.
+    description: other-repositories' folders output, for Claude, which has to be told of each.
     required: false
     default: ""
   bases:
