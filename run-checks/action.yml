@@ -134,7 +134,9 @@ runs:
         CODEX_HOME: ${{ inputs.codex-home }}
         MINUTES: ${{ inputs.minutes }}
         ISSUE_NUMBER: ${{ github.event.issue.number }}
-      run: bash "$GITHUB_ACTION_PATH/run.sh"
+      # Taken from this shell too, not only the agent, which can read what the
+      # processes above it were started with.
+      run: exec env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL -u ACTIONS_RUNTIME_TOKEN bash "$GITHUB_ACTION_PATH/run.sh"
 
     # Whatever they found is said even when what they changed can't be pushed,
     # which then fails the run, so Layered doesn't take it for done.

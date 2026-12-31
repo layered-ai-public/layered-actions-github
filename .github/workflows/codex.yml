@@ -23,8 +23,9 @@ name: Codex
 #
 # Codex only answers people with write access to the repository; the action
 # checks. Like Claude, it runs any shell command and has network access, but
-# the action keeps sudo, Docker and the API key from it, and it's given no
-# token of GitHub's. Pushes made with this workflow's GITHUB_TOKEN don't
+# the action keeps sudo, Docker and the API key from it. It isn't handed a
+# token of GitHub's, but nothing keeps it from the one later steps use, which
+# Claude is given. Pushes made with this workflow's GITHUB_TOKEN don't
 # trigger other workflows, so CI won't run on Codex's branch until someone
 # pushes to it.
 
@@ -251,7 +252,11 @@ jobs:
           ISSUE_TITLE: ${{ github.event.issue.title }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Against where it started, in case Codex committed after all.
+          # Codex may have committed after all, or changed branch: what it left
+          # is put on the build's, and compared with where it started. No hook
+          # it left, or a package it installed did, is run with the token.
+          git config core.hooksPath /dev/null
+          git checkout -q -B "$BRANCH"
           git add -A
           if git diff --cached --quiet "$START"; then
             echo "pushed=false" >> "$GITHUB_OUTPUT"
