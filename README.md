@@ -47,6 +47,10 @@ Both are read from the branch the agent starts from. The script is given none of
 
 Layered can ask for checks on a change: instructions, or one of the app's skills, each run in a session of its own after a build, or by themselves. It leaves them in the issue it opens, where GitHub doesn't show them. [`read-checks`](read-checks/action.yml) reads them, and [`run-checks`](run-checks/action.yml) runs them one at a time, commits what each puts right, and says on the issue what each found. A blocking check that doesn't pass holds back those after it.
 
+## Screenshots
+
+A build that changes how a page looks leaves pictures of it, at desktop and phone width, in a folder beside the checkout. [`other-repositories`](other-repositories/action.yml) makes the folder and says what to ask the agent for, when Layered says it shows them, and [`save-screenshots`](save-screenshots/action.yml) keeps each on the workflow run for 30 days. An agent that can't open a page says so in its reply, and the build goes on.
+
 ## Secrets
 
 The coding agents' workflows take the app's repository secrets by name, each passed on from the app's `LAYERED_` one, as `secrets: inherit` only works between repositories with the same owner, and apps aren't owned by this repository's. A new secret has to be declared here and passed by each app's file.

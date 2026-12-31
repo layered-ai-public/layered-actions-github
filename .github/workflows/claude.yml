@@ -245,7 +245,7 @@ jobs:
           # it wrote one only as it finished.
           claude_args: |
             --allowedTools "Bash"
-            --append-system-prompt "Someone is watching your GitHub comment while you work. Before you read any files, load mcp__github_comment__update_claude_comment and use it to write your steps in the comment as a checklist (- [ ] for each), in plain words for someone who doesn't read code: say what each step is for, not the command or file. As soon as a step is done, update the comment to tick it off (- [x]) before you start the next: never leave several to tick at the end. Your last update is still your reply, written as the request asks."
+            --append-system-prompt "Someone is watching your GitHub comment while you work. Before you read any files, load mcp__github_comment__update_claude_comment and use it to write your steps in the comment as a checklist (- [ ] for each), in plain words for someone who doesn't read code: say what each step is for, not the command or file. As soon as a step is done, update the comment to tick it off (- [x]) before you start the next: never leave several to tick at the end. Your last update is still your reply, written as the request asks. ${{ steps.others.outputs.screenshots-prompt }}"
             ${{ steps.add_dirs.outputs.args }}
             ${{ steps.model.outputs.id && format('--model {0}', steps.model.outputs.id) || '' }}
 
@@ -279,6 +279,15 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/issues/comments/${comment}" --jq .body > "$RUNNER_TEMP/comment.md"
           printf '\n\n<!-- layered-usage %s -->\n' "$usage" >> "$RUNNER_TEMP/comment.md"
           gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${comment}" -F "body=@$RUNNER_TEMP/comment.md" > /dev/null
+
+      # Pictures of the pages it changed, for the task's page in Layered (see
+      # save-screenshots/action.yml). Not worth failing the run over.
+      - name: Save the screenshots
+        if: steps.checks.outputs.only != 'true' && steps.others.outputs.screenshots != ''
+        continue-on-error: true
+        uses: layered-ai-public/layered-actions-github/save-screenshots@v1
+        with:
+          folder: ${{ steps.others.outputs.screenshots }}
 
       # The action leaves Claude Code installed when it's run before them.
       - name: Install Claude Code

@@ -246,6 +246,8 @@ jobs:
 
             End with a short reply for the issue: what you changed and why, or your answer.
 
+            ${{ steps.others.outputs.screenshots-prompt }}
+
             The issue:
             ----
             ${{ github.event.issue.title }}
@@ -321,6 +323,15 @@ jobs:
             fi
           } > "$RUNNER_TEMP/reply.md"
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/reply.md"
+
+      # Pictures of the pages it changed, for the task's page in Layered (see
+      # save-screenshots/action.yml). Not worth failing the run over.
+      - name: Save the screenshots
+        if: steps.checks.outputs.only != 'true' && steps.others.outputs.screenshots != ''
+        continue-on-error: true
+        uses: layered-ai-public/layered-actions-github/save-screenshots@v1
+        with:
+          folder: ${{ steps.others.outputs.screenshots }}
 
       # Each in a session of its own (see run-checks/action.yml): after a
       # build, once it's pushed something, when whatever goes wrong with them
